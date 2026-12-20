@@ -55,6 +55,7 @@ void PsolaShifter::reset() noexcept
     epochWrite = epochCount = 0;
     haveEpoch = false;
     lastEpoch = 0;
+    updateEpochDue();
     numGrains = 0;
     nextSynth = -static_cast<double> (latency);
     voicedGain = 0.0f;
@@ -78,6 +79,23 @@ void PsolaShifter::setControl (bool isVoiced, float periodSamples, float newRati
     voiced = isVoiced && periodSamples > 0.0f && std::isfinite (periodSamples);
     period = voiced ? std::clamp (periodSamples, minPeriod, maxPeriod) : 0.0f;
     ratio = std::isfinite (newRatio) ? std::clamp (newRatio, 0.25f, 4.0f) : 1.0f;
+
+    // Per-control values of the epoch search (they used to be recomputed every sample).
+    periodRounded = std::lround (period);
+    searchHalf = std::max (1, static_cast<int> (0.3f * period));
+    updateEpochDue();
+}
+
+void PsolaShifter::updateEpochDue() noexcept
+{
+    // First input sample at which trackEpochs() can do anything; before it, every
+    // branch of trackEpochs() returns without a change (see the conditions there).
+    if (! haveEpoch)
+        epochDue = std::numeric_limits<int64_t>::min(); // every sample until the first epoch
+    else if (voiced)
+        epochDue = lastEpoch + periodRounded + searchHalf; // comes before the 4-period reseed
+    else
+        epochDue = lastEpoch + unvoicedPeriod;
 }
 
 void PsolaShifter::setFormantFactor (float factor) noexcept
@@ -116,6 +134,7 @@ void PsolaShifter::pushEpoch (int64_t pos, float p) noexcept
     epochCount = std::min (epochCount + 1, kMaxEpochs);
     lastEpoch = pos;
     haveEpoch = true;
+    updateEpochDue();
 }
 
 void PsolaShifter::trackEpochs (int64_t n) noexcept
@@ -129,7 +148,7 @@ void PsolaShifter::trackEpochs (int64_t n) noexcept
     }
 
     const float T = period;
-    const int half = std::max (1, static_cast<int> (0.3f * T));
+    const int half = searchHalf;
 
     if (! haveEpoch || static_cast<float> (n - lastEpoch) > 4.0f * T)
     {
@@ -143,7 +162,7 @@ void PsolaShifter::trackEpochs (int64_t n) noexcept
         return;
     }
 
-    const int64_t predicted = lastEpoch + static_cast<int64_t> (std::lround (T));
+    const int64_t predicted = lastEpoch + static_cast<int64_t> (periodRounded);
     if (n < predicted + half)
         return;
 
@@ -259,13 +278,18 @@ void PsolaShifter::process (float* const* io, int numChannels, const float* mono
         lpState += lpCoeff * ((mono != nullptr ? mono[i] : io[0][i]) - lpState);
         monoRing[static_cast<size_t> (n & mask)] = lpState;
 
-        trackEpochs (n);
+        if (n >= epochDue)
+            trackEpochs (n);
 
         const int64_t x = n - latency;
-        createGrains (x);
+        // Same conditions as createGrains() (recovery or a mark due): skip the call otherwise.
+        const float synthPeriod = voiced ? period : static_cast<float> (unvoicedPeriod);
+        if (nextSynth < static_cast<double> (x) || nextSynth - synthPeriod <= static_cast<double> (x) + 0.5)
+            createGrains (x);
 
-        // Window weights of the active grains at x (shared by all channels).
-        std::array<float, kMaxGrains> w {};
+        // Window weights of the active grains at x (shared by all channels). Only the
+        // first `alive` entries are written and read.
+        std::array<float, kMaxGrains> w;
         float wsum = 0.0f;
         int alive = 0;
         for (int k = 0; k < numGrains; ++k)
@@ -273,7 +297,8 @@ void PsolaShifter::process (float* const* io, int numChannels, const float* mono
             const auto& g = grains[static_cast<size_t> (k)];
             if (x >= g.s + g.right)
                 continue; // finished: dropped below
-            grains[static_cast<size_t> (alive)] = g;
+            if (alive != k)
+                grains[static_cast<size_t> (alive)] = g;
             float weight = 0.0f;
             if (x >= g.s - g.left)
             {

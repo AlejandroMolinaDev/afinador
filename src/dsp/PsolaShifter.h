@@ -2,6 +2,7 @@
 
 #include <array>
 #include <cstdint>
+#include <limits>
 #include <vector>
 
 namespace novapitch::dsp
@@ -85,6 +86,7 @@ private:
 
     void trackEpochs (int64_t n) noexcept;
     void pushEpoch (int64_t pos, float period) noexcept;
+    void updateEpochDue() noexcept;
     bool findEpoch (int64_t s, int64_t maxPos, int64_t& epoch, float& period, float* spacing = nullptr) const noexcept;
     void createGrains (int64_t x) noexcept;
     float rise (float u) const noexcept;
@@ -108,6 +110,8 @@ private:
     float ratio = 1.0f;
     float formantFactor = 1.0f;
     float grainScale = 1.0f;
+    long periodRounded = 0; // lround (period)
+    int searchHalf = 1;     // epoch search half-window: max (1, 0.3 · period)
 
     // Epochs (ring)
     std::array<int64_t, kMaxEpochs> epochPos {};
@@ -116,6 +120,7 @@ private:
     int epochWrite = 0, epochCount = 0;
     int64_t lastEpoch = 0;
     bool haveEpoch = false;
+    int64_t epochDue = std::numeric_limits<int64_t>::min(); // trackEpochs() is a no-op before this sample
 
     // Synthesis
     std::array<Grain, kMaxGrains> grains {};
