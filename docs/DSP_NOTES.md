@@ -544,3 +544,16 @@ detected pitch while the host plays and indexes it by the host timeline.
 | Tracking + 4 harmonies | 3.21 → 0.91 | 3.76 → 0.90 | 5.62 → 1.52 | — |
 
 Stereo PSOLA alone at 48 kHz: 0.36 → 0.08–0.13 %. Detector (Alto / Tenor, 48 kHz): 1.13 → 0.32 %.
+
+CI runners (CPU benchmark step, run 26 → 27, 48 kHz, % of one core; one run each, macOS runners are noisy):
+
+| | Windows x64 | macOS (Universal, arm64 runner) |
+|---|---|---|
+| Detector (Alto / Tenor) | 1.71 → 0.50 | 0.98 → 0.32 |
+| Live | 2.05 → 0.73 | 0.70 → 0.52 |
+| Tracking | 2.05 → 0.73 | 0.95 → 0.50 |
+| Vintage | 2.10 → 0.74 | 0.76 → 0.42 |
+| HQ | 6.27 → 5.19 | 4.63 → 4.37 |
+| Tracking + 4 harmonies | 3.35 → 1.40 | 2.09 → 1.12 |
+
+Windows at 192 kHz: Live 2.94 → 1.27, HQ 21.8 → 20.0.

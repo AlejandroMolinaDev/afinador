@@ -65,10 +65,18 @@ jobs:
         shell: bash
         run: |
           mkdir -p tools/bin && cd tools/bin
-          curl -sSL -o pluginval.zip "https://github.com/Tracktion/pluginval/releases/download/${PLUGINVAL_VERSION}/pluginval_Windows.zip"
-          unzip -oq pluginval.zip
-          curl -sSL -o clapval.zip "https://github.com/free-audio/clap-validator/releases/download/${CLAP_VALIDATOR_VERSION}/clap-validator-${CLAP_VALIDATOR_VERSION}-windows.zip"
-          unzip -oq clapval.zip
+          # The runner image's Git Bash no longer ships unzip: fall back to 7-Zip
+          # (preinstalled), then PowerShell.
+          extract() {
+            if command -v unzip > /dev/null; then unzip -oq "$1"
+            elif command -v 7z > /dev/null; then 7z x -y "$1" > /dev/null
+            else powershell -NoProfile -Command "Expand-Archive -Force -Path '$1' -DestinationPath ."
+            fi
+          }
+          curl -fsSL --retry 3 -o pluginval.zip "https://github.com/Tracktion/pluginval/releases/download/${PLUGINVAL_VERSION}/pluginval_Windows.zip"
+          extract pluginval.zip
+          curl -fsSL --retry 3 -o clapval.zip "https://github.com/free-audio/clap-validator/releases/download/${CLAP_VALIDATOR_VERSION}/clap-validator-${CLAP_VALIDATOR_VERSION}-windows.zip"
+          extract clapval.zip
           find . -maxdepth 3 -name '*.exe'
 
       - name: pluginval (VST3, strictness 10)
