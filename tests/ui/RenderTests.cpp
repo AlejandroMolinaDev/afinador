@@ -1,6 +1,11 @@
 // Drawing shortcuts that must not change what is seen: partial repaints of the
 // graph roll build only the part of the curves that can touch the clip, and the
 // pitch trace leaves out points that a twentieth of a pixel would not show.
+//
+// The images use JUCE's software renderer on every platform: the checks are about
+// the geometry the components build. Native renderers (CoreGraphics, Direct2D)
+// anti-alias with their own rules, e.g. by a level in a pixel or two depending on
+// the extent of the whole path.
 
 #include "UiHarness.h"
 #include "plugin/graph/GraphModel.h"
@@ -16,7 +21,7 @@ namespace
 juce::Image render (juce::Component& c, float scale, std::optional<juce::Rectangle<int>> deviceClip = {})
 {
     juce::Image image (juce::Image::ARGB, juce::roundToInt (static_cast<float> (c.getWidth()) * scale),
-                       juce::roundToInt (static_cast<float> (c.getHeight()) * scale), true);
+                       juce::roundToInt (static_cast<float> (c.getHeight()) * scale), true, juce::SoftwareImageType());
     juce::Graphics g (image);
     if (deviceClip)
         g.reduceClipRegion (*deviceClip); // device space, as a window repaints a dirty region
@@ -123,8 +128,9 @@ TEST_CASE ("Pitch trace: the simplified path looks the same as drawing every poi
         const auto simplified = render (trace, scale);
         const auto d = compare (everyPoint, simplified, everyPoint.getBounds());
         INFO (d.pixels << " pixels differ, by up to " << d.maxChannel << " / 255");
-        // Edge anti-aliasing only: a few hundredths of a pixel moves an edge by a few levels.
-        CHECK (d.maxChannel <= 16);
+        // Edge anti-aliasing only: an edge moves by at most the tolerance, 0.05 px, i.e.
+        // <= 13 / 255 of a pixel's coverage, and a pixel can hold both edges of a thin stroke.
+        CHECK (d.maxChannel <= 28);
         CHECK (d.pixels < everyPoint.getWidth() * everyPoint.getHeight() / 25);
     }
 }
