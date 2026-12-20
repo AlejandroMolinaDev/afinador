@@ -557,3 +557,35 @@ CI runners (CPU benchmark step, run 26 → 27, 48 kHz, % of one core; one run ea
 | Tracking + 4 harmonies | 3.35 → 1.40 | 2.09 → 1.12 |
 
 Windows at 192 kHz: Live 2.94 → 1.27, HQ 21.8 → 20.0.
+
+### Round 2 (bit-exact DSP, cheaper repaints)
+Profile of the processor rendering the demo phrase (callgrind, instructions inside `processBlock`):
+Tracking = detector 66 %, PSOLA 15 %, **vibrato analyser 14 %**; 4 harmonies = PSOLA 41 %, detector 38 %;
+HQ = signalsmith's spectral processing ~75 %.
+
+- `VibratoAnalyzer`: the autocorrelation loops are interchanged — each residual sample adds its terms
+  to every lag. Each lag still adds its terms in increasing order (identical results) but the inner
+  loop runs across lags and vectorises, instead of three dependent sums per lag (latency bound);
+  xx(L) is the in-order prefix energy of the residual. 0.091 → 0.049 % of a core for 10 s of
+  vibrato. Bit-exact: 567,825 frames (detector output and synthetic curves at 5 frame rates).
+- Detector: the window level is the last prefix energy (same sum, same order) and the window is
+  copied in two contiguous runs. Bit-exact (121,876 frames, levels included).
+- Whole processor, instructions per render: Tracking −10.5 %, harmonies −6 %, HQ −2.4 %; renders
+  byte-identical to round 1.
+
+Editor painting (software renderer, Linux container, ms per paint) had become larger than the DSP
+with the editor open: the pitch trace strokes ~2,000-point paths 30 times a second, and every playhead
+move in the graph view rebuilt the whole visible capture for two 8 px strips.
+
+| | 100 % | 200 % |
+|---|---|---|
+| Graph roll, playhead strips (60 s captured, 30 objects) | 4.2 → 0.33 | 8.3 → 0.46 |
+| Pitch trace (5 s, vibrato, steps, gaps) | ~1.0 → ~0.5 | ~1.9 → ~1.7 |
+
+- Roll: curves and objects are built only for the clip's x range plus 8 px (`ClippedPolyline`):
+  inside the clip the pixels are identical to the same partial repaint with whole curves.
+- Trace: points within 0.05 device px of the line through their neighbours are left out
+  (`SimplifiedPolyline`): anti-aliased edge pixels change by ≤ 11 / 255. At 200 % rasterising
+  dominates, so the gain is small there.
+- Tried and dropped: mitered / bevelled joints (2–3× faster strokes, but note steps visibly change,
+  up to 178 / 255) and spacing-based decimation (corners move).

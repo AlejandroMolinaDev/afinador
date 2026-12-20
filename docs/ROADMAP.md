@@ -67,6 +67,8 @@ Estado por fases (ver especificación original, sección 11).
 
 ### Fase 7
 - [ ] Prueba en FL: armonías por acordes desde el piano roll (canal MIDI Out → puerto del plugin), MIDI Target y aprender escala — `docs/TESTING_FL.md`, sección Fase 7.
+- [ ] CPU (opción): FFT del detector con PFFFT (SIMD) en Windows y Linux; macOS ya usa Accelerate. Dependencia nueva y cambio a nivel de redondeo; en la CI de Windows el detector cuesta ~0,5 % de un núcleo a 48 kHz y podría bajar a ~0,3 %.
+- [ ] Interfaz (opción): repintado completo del modo gráfico más barato (zoom, desplazamiento: 7–11 ms con 60 s capturados) simplificando las curvas, y capa estática del medidor de afinación en caché (0,2–0,4 ms por repintado mientras se canta).
 - [ ] CPU: las voces de armonía comparten el análisis de f0 pero cada una marca sus propias épocas. Desde la optimización de 0.9.x la búsqueda de épocas solo corre cuando toca y cada voz cuesta ~0,1 % de un núcleo a 48 kHz; compartir las épocas ahorraría poco.
 - [ ] Armonías en modo HQ usan PSOLA (alineado con la latencia de HQ); un modo HQ para las voces costaría ~5 % de CPU por voz.
 - [ ] Asignación de voces en modo MIDI: hoy voz i = i-ésima nota más grave; opción de "nota más cercana" para voice leading.
