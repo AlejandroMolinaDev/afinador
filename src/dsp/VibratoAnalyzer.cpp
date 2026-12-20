@@ -13,6 +13,13 @@ constexpr float kAttackSeconds = 0.06f;
 constexpr float kReleaseSeconds = 0.04f;
 } // namespace
 
+VibratoAnalyzer::VibratoAnalyzer()
+    : lagXY (static_cast<size_t> (kCapacity) + 2, 0.0),
+      lagYY (static_cast<size_t> (kCapacity) + 2, 0.0),
+      energyPrefix (static_cast<size_t> (kCapacity) + 1, 0.0)
+{
+}
+
 void VibratoAnalyzer::prepare (double frameRateHz) noexcept
 {
     setFrameRate (frameRateHz);
@@ -71,10 +78,12 @@ void VibratoAnalyzer::analyse() noexcept
     {
         const auto r = static_cast<float> (at (n - 1 - i) - mean - slope * (i - mid));
         residual[static_cast<size_t> (i)] = r;
+        energyPrefix[static_cast<size_t> (i)] = energy; // Σ r² of residual[0 .. i), summed in order
         energy += static_cast<double> (r) * r;
         if (i > 0 && ((r >= 0.0f) != (residual[static_cast<size_t> (i - 1)] >= 0.0f)))
             ++crossings;
     }
+    energyPrefix[static_cast<size_t> (n)] = energy;
     if (energy < 1.0e-6)
         return;
 
@@ -83,15 +92,33 @@ void VibratoAnalyzer::analyse() noexcept
     if (minLag >= maxLag)
         return;
 
-    auto corr = [&] (int lag) {
-        double xy = 0.0, xx = 0.0, yy = 0.0;
-        for (int i = 0; i + lag < n; ++i)
+    // Normalised autocorrelation of the residual at every lag minLag - 1 .. maxLag + 1:
+    //   xy(L) = Σ_{i < n-L} r[i] r[i+L],  xx(L) = Σ_{i < n-L} r[i]²,  yy(L) = Σ_{i < n-L} r[i+L]².
+    // The loops are interchanged (each residual sample adds its terms to every lag),
+    // so the inner loop runs across lags and vectorises, while every lag still adds
+    // its terms in increasing order, exactly as a loop per lag would (same results).
+    // xx(L) is the in-order prefix energy of the first n - L samples.
+    const int lo = minLag - 1, hi = maxLag + 1;
+    std::fill (lagXY.begin(), lagXY.begin() + (hi - lo + 1), 0.0);
+    std::fill (lagYY.begin(), lagYY.begin() + (hi - lo + 1), 0.0);
+    for (int i = 0; i + lo < n; ++i)
+    {
+        const double a = residual[static_cast<size_t> (i)];
+        const float* b = residual.data() + i + lo;
+        double* xy = lagXY.data();
+        double* yy = lagYY.data();
+        const int numLags = std::min (hi, n - 1 - i) - lo + 1; // lags L with i + L < n
+        for (int k = 0; k < numLags; ++k)
         {
-            const double a = residual[static_cast<size_t> (i)], b = residual[static_cast<size_t> (i + lag)];
-            xy += a * b;
-            xx += a * a;
-            yy += b * b;
+            const double bk = b[k];
+            xy[k] += a * bk;
+            yy[k] += bk * bk;
         }
+    }
+
+    auto corr = [&] (int lag) {
+        const auto k = static_cast<size_t> (lag - lo);
+        const double xy = lagXY[k], xx = energyPrefix[static_cast<size_t> (n - lag)], yy = lagYY[k];
         return xx > 0.0 && yy > 0.0 ? xy / std::sqrt (xx * yy) : 0.0;
     };
 

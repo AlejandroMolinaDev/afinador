@@ -1,6 +1,7 @@
 #pragma once
 
 #include <array>
+#include <vector>
 
 namespace novapitch::dsp
 {
@@ -38,6 +39,8 @@ public:
     static constexpr float kWindowSeconds = 0.60f; // >= 2 periods at 3.5 Hz
     static constexpr float kMinCorrelation = 0.45f;
 
+    VibratoAnalyzer();
+
     void prepare (double frameRateHz) noexcept;
     void setFrameRate (double frameRateHz) noexcept;
     void reset() noexcept;
@@ -57,6 +60,9 @@ private:
     int windowFrames = 225;
     std::array<float, kCapacity> history {};
     std::array<float, kCapacity> residual {};
+    // Correlation work buffers (heap, allocated by the constructor: the processor
+    // object stays small): per-lag sums and the prefix energy of the residual.
+    std::vector<double> lagXY, lagYY, energyPrefix;
     int write = 0, count = 0;
     int framesSinceAnalysis = 0;
 

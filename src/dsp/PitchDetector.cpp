@@ -581,18 +581,11 @@ float PitchDetector::medianMidi() const noexcept
 //==============================================================================
 void PitchDetector::analyseFrame() noexcept
 {
+    // The window, oldest first: at most two contiguous runs of the ring.
     const int start = (ringWrite - frameLength) & ringMask;
-    for (int i = 0; i < frameLength; ++i)
-        frame[static_cast<size_t> (i)] = ring[static_cast<size_t> ((start + i) & ringMask)];
-
-    // Level of the window.
-    double sumSq = 0.0;
-    for (int i = 0; i < frameLength; ++i)
-    {
-        const float v = frame[static_cast<size_t> (i)];
-        sumSq += static_cast<double> (v) * v;
-    }
-    frameRmsDb = static_cast<float> (10.0 * std::log10 (sumSq / frameLength + 1.0e-12));
+    const int firstRun = std::min (frameLength, ringMask + 1 - start);
+    std::copy_n (ring.begin() + start, firstRun, frame.begin());
+    std::copy_n (ring.begin(), frameLength - firstRun, frame.begin() + firstRun);
 
     // Zero-crossing rate of the broadband (high-passed) signal over ~the window.
     const int hops = std::clamp ((frameLength + hopSize - 1) / hopSize, 1, kMaxHopsPerFrame);
@@ -602,6 +595,10 @@ void PitchDetector::analyseFrame() noexcept
     frameZcrHz = static_cast<float> (crossings * analysisRate / (2.0 * hops * hopSize));
 
     computeDifferenceFunctions (frame.data());
+
+    // Level of the window: Σ x² over the frame is the last prefix energy, summed in
+    // the same order as a separate loop would.
+    frameRmsDb = static_cast<float> (10.0 * std::log10 (energyPrefix[static_cast<size_t> (frameLength)] / frameLength + 1.0e-12));
 
     float yinAp = 1.0f, clarity = 0.0f;
     const float yinTau = pickYin (yinAp);
