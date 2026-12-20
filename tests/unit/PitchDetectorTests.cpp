@@ -86,23 +86,34 @@ TEST_CASE ("Pitch utils", "[pitch][utils]")
 
 TEST_CASE ("FFT difference function equals the direct YIN sum", "[pitch]")
 {
+    // Every profile and rate: the FFT sizes are 2^k, 3·2^k or 5·2^k (smallest fast
+    // size >= the window), and a broadband signal exercises the DC / Nyquist bins.
+    const double sr = GENERATE (44100.0, 48000.0, 96000.0, 192000.0);
+    const int profileIndex = GENERATE (0, 1, 2, 3, 4);
+    const bool noise = GENERATE (false, true);
+    const auto profile = inputProfileFromIndex (profileIndex);
+    INFO ("sample rate " << sr << ", profile " << profileIndex << (noise ? ", white noise" : ", sawtooth"));
+
     PitchDetector det;
-    det.prepare (48000.0);
-    det.setProfile (InputProfile::AltoTenor);
+    det.prepare (sr);
+    det.setProfile (profile);
 
     const double ar = det.getAnalysisSampleRate();
-    const auto sig = signals::sawtooth (196.0, ar, 0.2);
+    const auto sig = noise ? signals::whiteNoise (ar, 0.2, 0.5f, 7u) : signals::sawtooth (196.0, ar, 0.2);
     det.analyseBuffer (sig.data(), static_cast<int> (sig.size()));
 
     const int N = det.getWindowLength();
     const auto& d = det.getDifferenceFunction();
-    const int tauMax = static_cast<int> (std::ceil (ar / 80.0)) + 1;
+    const int tauMax = static_cast<int> (std::ceil (ar / getF0Range (profile).minHz)) + 1;
     const int W = tauMax;
+    REQUIRE (N == W + tauMax + 2);
+    CHECK (det.getFftSize() >= N);
+    CHECK (det.getFftSize() < 2 * N);
     // The detector high-passes in process(), but analyseBuffer() uses raw samples.
     const float* x = sig.data() + (sig.size() - static_cast<size_t> (N));
 
     double maxRel = 0.0;
-    for (int tau = 1; tau <= tauMax; tau += 7)
+    for (int tau = 1; tau <= tauMax + 1; ++tau)
     {
         double direct = 0.0;
         for (int j = 0; j < W; ++j)

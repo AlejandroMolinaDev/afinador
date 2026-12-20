@@ -3,8 +3,6 @@
 #include "dsp/Biquad.h"
 #include "dsp/InputProfile.h"
 
-#include <juce_dsp/juce_dsp.h>
-
 #include <array>
 #include <cstdint>
 #include <memory>
@@ -26,8 +24,10 @@ struct PitchEstimate
 
 /** Monophonic f0 detector.
 
-    - YIN difference function computed through FFT cross-correlation (O(N log N))
-      + cumulative mean normalised difference + parabolic interpolation.
+    - YIN difference function computed through FFT cross-correlation (O(N log N),
+      real FFTs of signalsmith-linear sized to the smallest fast size >= the
+      window: 2^k, 3·2^k or 5·2^k) + cumulative mean normalised difference +
+      parabolic interpolation.
     - MPM (McLeod) normalised square difference computed from the same terms, used
       as an octave-error validator in Hybrid mode.
     - Analysis runs at 20-40 kHz (decimated, after an anti-alias low-pass): the
@@ -36,7 +36,7 @@ struct PitchEstimate
     - Octave hysteresis against the previous estimate, short median filter.
     - Voicing from aperiodicity + RMS gate + zero-crossing rate, with hysteresis.
     - Input is high-passed and, above ~48 kHz, low-passed and decimated so the
-      analysis always runs at 40-48 kHz (constant CPU cost at 96/192 kHz).
+      analysis always runs at 20-40 kHz (constant CPU cost at 96/192 kHz).
 
     Real-time safe after prepare(): no allocation in process(), setProfile() or
     setSensitivity(). Not thread-safe: call everything from the audio thread. */
@@ -90,6 +90,8 @@ public:
     double getFrameRate() const noexcept { return analysisRate / hopSize; }
     /** Current analysis window length (analysis-rate samples). */
     int getWindowLength() const noexcept { return frameLength; }
+    /** Size of the FFTs used for the current window (>= getWindowLength()). */
+    int getFftSize() const noexcept { return fftSize; }
 
     /** Approximate age of a reported estimate, in input samples: half the
         analysis window (its centre) plus the median filter's group delay. */
@@ -111,8 +113,12 @@ public:
     const std::vector<float>& getDifferenceFunction() const noexcept { return diff; }
 
 private:
+    struct Geometry
+    {
+        int tauMin, tauMax, frameLength;
+    };
+    Geometry geometryFor (InputProfile) const noexcept;
     void configureForProfile() noexcept;
-    void pushAnalysisSample (float x) noexcept;
     void analyseFrame() noexcept;
     void computeDifferenceFunctions (const float* frame) noexcept;
     int findFirstDip (float threshold) const noexcept;
@@ -144,7 +150,8 @@ private:
     float zcrLimitHz = 3500.0f;
 
     // Analysis geometry for the current profile (analysis-rate samples)
-    int tauMin = 1, tauMax = 2, integrationLength = 2, frameLength = 4, fftIndex = 0;
+    int tauMin = 1, tauMax = 2, integrationLength = 2, frameLength = 4;
+    int fftSlot = 0, fftSize = 0; // FFT of the current profile (index into the bank, size)
 
     // Ring buffer of analysis-rate samples
     std::vector<float> ring;
@@ -158,10 +165,10 @@ private:
     float previousHp = 0.0f;
 
     // Work buffers (allocated in prepare)
-    std::vector<float> frame, fftA, fftB, diff, cmnd, nsdf;
+    std::vector<float> frame, diff, cmnd, nsdf;
     std::vector<double> energyPrefix;
-    std::vector<std::unique_ptr<juce::dsp::FFT>> ffts; // orders kMinFftOrder..kMaxFftOrder
-    static constexpr int kMinFftOrder = 8, kMaxFftOrder = 13;
+    struct Fft; // one real FFT per window size of the profiles + its buffers (PitchDetector.cpp)
+    std::unique_ptr<Fft> fft; // null until prepare()
 
     // Tracking state
     PitchEstimate current;

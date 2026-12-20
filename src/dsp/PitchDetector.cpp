@@ -1,11 +1,42 @@
 #include "dsp/PitchDetector.h"
 #include "dsp/PitchUtils.h"
 
+#include <juce_core/juce_core.h>
+#include <signalsmith-linear/fft.h>
+
 #include <algorithm>
 #include <cmath>
 
 namespace novapitch::dsp
 {
+
+/** Real FFTs for the cross-correlation, one per window size of the profiles
+    (created in prepare(): switching profile never allocates), and their work
+    buffers. signalsmith-linear's RealFFT runs a half-size complex FFT (on
+    Accelerate on Apple platforms), allocates nothing and takes no lock after
+    resize(); its transforms are not normalised. */
+struct PitchDetector::Fft
+{
+    using RealFft = signalsmith::linear::RealFFT<float>;
+
+    static int sizeFor (int frameLength)
+    {
+        // r(τ) for τ <= τmax + 1 only needs M >= N - 1 (no circular wrap), so the
+        // smallest fast size (2^k, 3·2^k, 5·2^k) at or above the window is enough.
+        return static_cast<int> (RealFft::fastSizeAbove (static_cast<size_t> (frameLength)));
+    }
+
+    struct Bank
+    {
+        int size = 0;
+        std::unique_ptr<RealFft> fft;
+    };
+    std::vector<Bank> banks;
+
+    std::vector<float> a, b;         // time inputs: first W / N samples, zero-padded to the size
+    std::vector<float> aR, aI, bR, bI; // half spectra (bin 0 packs DC + Nyquist)
+    std::vector<float> corr;         // r(τ) out of the inverse transform
+};
 
 namespace
 {
@@ -76,21 +107,27 @@ void PitchDetector::prepare (double sampleRate, Config newConfig)
 
     const int maxTau = static_cast<int> (std::ceil (analysisRate / lowestHz)) + 2;
     const int maxFrame = 2 * maxTau + 2;
-    const int maxOrder = std::clamp (nextPow2Order (maxFrame), kMinFftOrder, kMaxFftOrder);
-    jassert (nextPow2Order (maxFrame) <= kMaxFftOrder);
 
-    ffts.clear();
-    for (int order = kMinFftOrder; order <= maxOrder; ++order)
-        ffts.push_back (std::make_unique<juce::dsp::FFT> (order));
-
-    const size_t fftFloats = static_cast<size_t> (2 << maxOrder);
-    fftA.assign (fftFloats, 0.0f);
-    fftB.assign (fftFloats, 0.0f);
     frame.assign (static_cast<size_t> (maxFrame), 0.0f);
     energyPrefix.assign (static_cast<size_t> (maxFrame) + 1, 0.0);
     diff.assign (static_cast<size_t> (maxTau) + 2, 0.0f);
     cmnd.assign (static_cast<size_t> (maxTau) + 2, 1.0f);
     nsdf.assign (static_cast<size_t> (maxTau) + 2, 0.0f);
+
+    // One real FFT per distinct window size of the profiles (geometryFor() needs diff).
+    fft = std::make_unique<Fft>();
+    int maxSize = 0;
+    for (int i = 0; i < kNumInputProfiles; ++i)
+    {
+        const int size = Fft::sizeFor (geometryFor (inputProfileFromIndex (i)).frameLength);
+        maxSize = std::max (maxSize, size);
+        if (std::none_of (fft->banks.begin(), fft->banks.end(), [size] (const Fft::Bank& b) { return b.size == size; }))
+            fft->banks.push_back ({ size, std::make_unique<Fft::RealFft> (static_cast<size_t> (size)) });
+    }
+    for (auto* v : { &fft->a, &fft->b, &fft->corr })
+        v->assign (static_cast<size_t> (maxSize), 0.0f);
+    for (auto* v : { &fft->aR, &fft->aI, &fft->bR, &fft->bI })
+        v->assign (static_cast<size_t> (maxSize / 2), 0.0f);
 
     const int ringSize = 1 << nextPow2Order (maxFrame + 1024 + 1);
     ring.assign (static_cast<size_t> (ringSize), 0.0f);
@@ -150,26 +187,44 @@ void PitchDetector::setSensitivity (float sensitivity0to100) noexcept
     zcrLimitHz = 2500.0f + 3000.0f * s;   // breath / sibilant rejection
 }
 
+PitchDetector::Geometry PitchDetector::geometryFor (InputProfile p) const noexcept
+{
+    const auto range = getF0Range (p);
+    Geometry g;
+    g.tauMin = std::max (2, static_cast<int> (std::floor (analysisRate / range.maxHz)));
+    g.tauMax = static_cast<int> (std::ceil (analysisRate / range.minHz)) + 1;
+    g.tauMax = std::min (g.tauMax, static_cast<int> (diff.size()) - 2);
+    g.frameLength = 2 * g.tauMax + 2; // integration window W = τmax, frame N = W + τmax + 2
+    return g;
+}
+
 void PitchDetector::configureForProfile() noexcept
 {
-    if (ffts.empty())
+    if (fft == nullptr)
         return; // not prepared yet
 
     const auto range = getF0Range (profile);
-    tauMin = std::max (2, static_cast<int> (std::floor (analysisRate / range.maxHz)));
-    tauMax = static_cast<int> (std::ceil (analysisRate / range.minHz)) + 1;
-    tauMax = std::min (tauMax, static_cast<int> (diff.size()) - 2);
+    const auto g = geometryFor (profile);
+    tauMin = g.tauMin;
+    tauMax = g.tauMax;
     integrationLength = tauMax;
-    frameLength = integrationLength + tauMax + 2;
+    frameLength = g.frameLength;
 
     // Very low ranges (long windows) don't need a frame every 2.7 ms: cap the
     // overlap at ~12 frames per window to bound the CPU cost.
     hopSize = std::clamp (std::max (baseHopSize, frameLength / 12), 16, 1024);
     samplesSinceHop = std::min (samplesSinceHop, hopSize - 1);
 
-    const int order = std::clamp (nextPow2Order (frameLength), kMinFftOrder,
-                                  kMinFftOrder + static_cast<int> (ffts.size()) - 1);
-    fftIndex = order - kMinFftOrder;
+    // FFT of this window size (created in prepare()). The time buffers keep their
+    // zero padding between frames: clear them once for the new W / N.
+    fftSize = Fft::sizeFor (frameLength);
+    fftSlot = 0;
+    for (size_t i = 0; i < fft->banks.size(); ++i)
+        if (fft->banks[i].size == fftSize)
+            fftSlot = static_cast<int> (i);
+    jassert (fft->banks[static_cast<size_t> (fftSlot)].size == fftSize);
+    std::fill (fft->a.begin(), fft->a.end(), 0.0f);
+    std::fill (fft->b.begin(), fft->b.end(), 0.0f);
 
     highPass.setHighPass (analysisRate, std::max (15.0, 0.5 * static_cast<double> (range.minHz)), 0.70710678);
 
@@ -183,7 +238,7 @@ void PitchDetector::configureForProfile() noexcept
 //==============================================================================
 int PitchDetector::process (const float* mono, int numSamples) noexcept
 {
-    if (ffts.empty() || mono == nullptr)
+    if (fft == nullptr || mono == nullptr)
         return 0;
 
     int frames = 0;
@@ -234,29 +289,34 @@ int PitchDetector::process (const float* mono, int numSamples) noexcept
 //==============================================================================
 void PitchDetector::computeDifferenceFunctions (const float* x) noexcept
 {
-    const int fftSize = 1 << (fftIndex + kMinFftOrder);
-    auto& fft = *ffts[static_cast<size_t> (fftIndex)];
+    auto& f = *fft;
+    auto& transform = *f.banks[static_cast<size_t> (fftSlot)].fft;
     const int W = integrationLength;
     const int N = frameLength;
+    const int half = fftSize / 2;
 
     // Cross-correlation r(τ) = Σ_{j<W} x[j] x[j+τ] via FFT: IFFT(conj(A) · B).
-    std::fill (fftA.begin(), fftA.begin() + 2 * fftSize, 0.0f);
-    std::fill (fftB.begin(), fftB.begin() + 2 * fftSize, 0.0f);
-    std::copy (x, x + W, fftA.begin());
-    std::copy (x, x + N, fftB.begin());
+    // a / b hold zeros past W / N (cleared when the profile changes).
+    std::copy (x, x + W, f.a.begin());
+    std::copy (x, x + N, f.b.begin());
+    transform.fft (f.a.data(), f.aR.data(), f.aI.data());
+    transform.fft (f.b.data(), f.bR.data(), f.bI.data());
 
-    fft.performRealOnlyForwardTransform (fftA.data(), true);
-    fft.performRealOnlyForwardTransform (fftB.data(), true);
-
-    for (int k = 0; k <= fftSize / 2; ++k)
+    // conj(A) · B, with the 1 / M of the (unnormalised) inverse folded in. Bin 0
+    // packs two real bins: DC in the real part, Nyquist in the imaginary part.
+    const float scale = 1.0f / static_cast<float> (fftSize);
+    f.aR[0] = f.aR[0] * f.bR[0] * scale;
+    f.aI[0] = f.aI[0] * f.bI[0] * scale;
+    for (int k = 1; k < half; ++k)
     {
-        const size_t re = static_cast<size_t> (2 * k), im = re + 1;
-        const float ar = fftA[re], ai = fftA[im];
-        const float br = fftB[re], bi = fftB[im];
-        fftA[re] = ar * br + ai * bi;
-        fftA[im] = ar * bi - ai * br;
+        const size_t i = static_cast<size_t> (k);
+        const float ar = f.aR[i], ai = f.aI[i];
+        const float br = f.bR[i], bi = f.bI[i];
+        f.aR[i] = (ar * br + ai * bi) * scale;
+        f.aI[i] = (ar * bi - ai * br) * scale;
     }
-    fft.performRealOnlyInverseTransform (fftA.data()); // JUCE normalises by 1/N
+    transform.ifft (f.aR.data(), f.aI.data(), f.corr.data());
+    const auto& r = f.corr;
 
     energyPrefix[0] = 0.0;
     for (int i = 0; i < N; ++i)
@@ -272,7 +332,7 @@ void PitchDetector::computeDifferenceFunctions (const float* x) noexcept
         const size_t t = static_cast<size_t> (tau);
         const double e2 = energyPrefix[t + static_cast<size_t> (W)] - energyPrefix[t];
         const double m = e1 + e2;
-        const double d = std::max (0.0, m - 2.0 * static_cast<double> (fftA[t]));
+        const double d = std::max (0.0, m - 2.0 * static_cast<double> (r[t]));
 
         diff[t] = static_cast<float> (d);
         nsdf[t] = m > kTiny ? static_cast<float> (1.0 - d / m) : 0.0f;
@@ -594,7 +654,7 @@ void PitchDetector::analyseFrame() noexcept
 
 PitchDetector::RawResult PitchDetector::analyseBuffer (const float* samples, int numSamples) noexcept
 {
-    if (ffts.empty() || numSamples < frameLength)
+    if (fft == nullptr || numSamples < frameLength)
         return { 0.0f, 0.0f, 0.0f, 1.0f };
 
     const float* x = samples + (numSamples - frameLength);
