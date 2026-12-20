@@ -7,12 +7,12 @@ Mientras no se pueda probar en FL Studio, NovaPitch se verifica con varias capas
 | Capa | Qué hace | Cómo se ejecuta |
 |---|---|---|
 | **Unitarias y DSP** (`NovaPitchTests`, 106 casos) | Detección, corrección, formantes, vibrato, armonías, MIDI, presets, A/B, estado, modo gráfico, tiempo real sin reservas de memoria, y compatibilidad con proyectos guardados (códigos del plugin, lista de parámetros y estado de 0.9.0 congelados) | `ctest --test-dir build` |
-| **Interfaz** (`NovaPitchUiTests`, 23 casos, ~5000 comprobaciones) | El editor real en una ventana del escritorio, manejado con ratón y teclado: cada control, cada pestaña, menús, diálogos, el modo gráfico completo; maquetación en 75/100/150/200 %; capturas de cada escenario | igual (en Linux bajo `xvfb-run -a`) |
+| **Interfaz** (`NovaPitchUiTests`, 24 casos, ~5000 comprobaciones) | El editor real en una ventana del escritorio, manejado con ratón y teclado: cada control, cada pestaña, menús, diálogos, el modo gráfico completo; maquetación en 75/100/150/200 %; capturas de cada escenario; el medidor y la vista de vibrato solo se repintan cuando cambia lo que muestran | igual (en Linux bajo `xvfb-run -a`) |
 | **Host test** (`NovaPitchHostTest`) | Carga el **binario** VST3 / AU como un DAW: 6 frecuencias × 4 tamaños de bloque con bloques irregulares y vacíos, automatización, MIDI, bypass, latencia medida = informada, guardar/reabrir, 8 instancias, mono/estéreo, editor abierto/cerrado con audio, modo gráfico con transporte | `NovaPitchHostTest <plugin> --editor` |
 | **Ventana real de host** | El editor que dibuja el propio binario VST3/AU, incrustado en una ventana de host al 100 % y al 200 % (redimensionado por `checkSizeConstraint`/`onSize`, como FL) con audio sonando; en Linux se captura la pantalla y se comprueba que se ve el plugin | `NovaPitchHostTest <plugin> --show-editor <carpeta>` |
 | **Validadores** | pluginval (nivel 10), clap-validator, auval estricto | CI |
 | **Instaladores** | Se construyen, se instalan como un usuario, se prueba el plugin instalado y se desinstala (Windows y macOS) | CI |
-| **Rendimiento y audio** | CPU por perfil y frecuencia, render offline y gráfica de afinación de una frase sintética | `NovaPitchBench`, `tools/demo/run_demo.sh` |
+| **Rendimiento y audio** | CPU por perfil y frecuencia, render offline y gráfica de afinación de una frase sintética; la función diferencia del detector (FFT) coincide con la suma directa en los 5 perfiles × 4 frecuencias | `NovaPitchBench`, `tools/demo/run_demo.sh` |
 
 ### Cómo funcionan las pruebas de interfaz
 
@@ -71,7 +71,7 @@ Leyenda: ✅ cubierto por pruebas automáticas · 🟡 cubierto en parte (se ind
 
 | # | Punto | Estado | Prueba automática / qué falta |
 |---|---|---|---|
-| 22 | Medidor estable con micrófono | 🟡 | Detector: senos, sierras, fundamental débil, saltos de octava, ruido; UI: el medidor muestra la nota en vivo; ventana real. Falta una voz real |
+| 22 | Medidor estable con micrófono | 🟡 | Detector: senos, sierras, fundamental débil, saltos de octava, ruido; UI: el medidor muestra la nota en vivo y no se repinta sin audio; ventana real. Falta una voz real |
 | 23 | Cents suaves, «afinado» | 🟡 | Mediana e histéresis del detector. Falta valorarlo a ojo con voz real |
 | 24 | Sibilantes y respiraciones | 🟡 | «Noise and silence are unvoiced», sensibilidad. Falta voz real |
 | 25 | Cambiar perfil cantando | ✅ | «Profile switch at runtime…», combo enlazado en ambos sentidos |
@@ -235,7 +235,7 @@ Cuando se pueda usar FL Studio, la prueba manual puede reducirse a estos puntos:
 cmake -B build -G Ninja -DCMAKE_BUILD_TYPE=Release && cmake --build build --parallel
 xvfb-run -a -s "-screen 0 1920x1600x24" ctest --test-dir build --output-on-failure   # Linux (en Windows/macOS sin xvfb-run)
 ctest --test-dir build -L ui --output-on-failure                                     # solo la interfaz
-build/tests/NovaPitchUiTests "[graph]"                                               # un grupo (etiquetas: layout, controls, presets, midi, key, sync, live, notes, harmony, graph, lifetime)
+build/tests/NovaPitchUiTests "[graph]"                                               # un grupo (etiquetas: layout, controls, presets, midi, key, sync, live, repaint, notes, harmony, graph, lifetime)
 build/tools/NovaPitchHostTest_artefacts/Release/NovaPitchHostTest build/NovaPitch_artefacts/Release/VST3/NovaPitch.vst3 --show-editor host-window
 ```
 

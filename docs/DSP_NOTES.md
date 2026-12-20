@@ -41,16 +41,22 @@ input (mono sum of all input channels, NaN/Inf -> 0)
 ### Geometry
 - τmax = ⌈fa / minF0⌉ + 1, τmin = ⌊fa / maxF0⌋, integration window W = τmax,
   frame N = W + τmax + 2 (≈ 2 periods of the lowest f0, as per spec).
-- FFT size = next power of two ≥ N. One FFT object per order is created in `prepare()`, so
-  switching profile at runtime never allocates.
+- FFT size M = smallest "fast" size (2^k, 3·2^k or 5·2^k) ≥ N: r(τ) for τ ≤ τmax + 1 only needs
+  M ≥ N − 1 (no circular wrap). At fa = 24 kHz: Soprano 384, Alto/Tenor 640, low male / instrument
+  1024, low instrument 2048 (22.05 kHz: 320 / 640 / 768 / 1024 / 1536). One real FFT per distinct
+  size is created in `prepare()`, so switching profile at runtime never allocates.
 - Hop = 2.67 ms (64 samples at 24 kHz, ~375 frames/s); for very long windows (low
   instrument profile) hop = max(base, N/12) to bound CPU.
 
 ### Per frame
-1. r(τ) = Σ_{j<W} x_j x_{j+τ} via FFT: IFFT(conj(FFT(x[0..W))) · FFT(x[0..N))). JUCE's inverse
-   FFT is normalised by 1/N on every backend (fallback, vDSP, IPP, MKL).
+1. r(τ) = Σ_{j<W} x_j x_{j+τ} via FFT: IFFT(conj(FFT(x[0..W))) · FFT(x[0..N))), with
+   signalsmith-linear's `RealFFT<float>` (half-size complex FFT; Accelerate on Apple platforms;
+   no allocation or lock after `resize()`). Its transforms are not normalised: the 1/M is folded
+   into the cross spectrum; bin 0 packs DC (real part) and Nyquist (imaginary part). The zero
+   padding of the two input buffers is cleared when the profile changes, not every frame.
 2. Energy terms by prefix sums: m(τ) = Σ x_j² + Σ x_{j+τ}²; YIN difference d(τ) = m(τ) − 2r(τ).
-   Unit test checks it against the direct O(N²) sum (relative error < 1e-3).
+   Unit test checks it against the direct O(N²) sum for every profile at 44.1 / 48 / 96 / 192 kHz,
+   on a sawtooth and on white noise, every lag (relative error < 1e-3; measured ≤ 1.1e-5).
 3. YIN: CMNDF d'(τ) = d(τ)·τ / Σ_{1..τ} d. First dip under the threshold → **minimum of the
    whole sub-threshold region** (the classic "first local minimum" stops on noise ripples:
    50–200 cent errors at high sensitivity before the fix). If no dip is under the threshold,
@@ -87,17 +93,18 @@ input (mono sum of all input channels, NaN/Inf -> 0)
 - Real octave leap (200 → 400 Hz) followed within ~80 ms.
 - YIN alone and MPM alone both < 5 cents on sines (kept selectable: `Config::algorithm`).
 
-### CPU (tools/bench, 128-sample blocks, Linux x64 container, JUCE fallback FFT)
+### CPU (128-sample blocks, Linux x64 container, % of one core, signalsmith-linear real FFT)
 | Profile | 44.1 kHz | 48 kHz | 96 kHz | 192 kHz |
 |---|---|---|---|---|
-| Soprano | 0.88 % | 0.85 % | 1.07 % | 0.98 % |
-| Alto / Tenor | 1.35 % | 1.37 % | 1.40 % | 1.50 % |
-| Voz grave masculina | 1.33 % | 1.34 % | 1.36 % | 1.44 % |
-| Instrumento | 1.14 % | 1.15 % | 1.18 % | 1.26 % |
-| Instrumento grave | 1.75 % | 1.74 % | 1.78 % | 1.84 % |
+| Soprano | 0.17 % | 0.20 % | 0.23 % | 0.27 % |
+| Alto / Tenor | 0.31 % | 0.32 % | 0.36 % | 0.39 % |
+| Voz grave masculina | 0.35 % | 0.40 % | 0.47 % | 0.49 % |
+| Instrumento | 0.35 % | 0.36 % | 0.39 % | 0.44 % |
+| Instrumento grave | 0.37 % | 0.43 % | 0.45 % | 0.50 % |
 
-Whole `processBlock` (stereo, default profile): ~1.5 % of one core at 44.1–192 kHz. CI prints the
-same table for Windows (fallback FFT) and macOS (vDSP, expected faster) in the run summary.
+Until 0.9.0 the detector used `juce::dsp::FFT` (on Windows / Linux its fallback engine: a full complex
+FFT for real data, next power of two, a SpinLock in `perform()`): 0.7–1.5 % on the same machine, see
+"Performance pass" below. CI prints the table for Windows, macOS and Linux in the run summary.
 Analysing at 40–48 kHz instead of 20–40 kHz cost 2–4× more for the same accuracy.
 
 ### Known limitations / next steps
@@ -488,3 +495,52 @@ detected pitch while the host plays and indexes it by the host timeline.
 - CPU (Linux container, 128-sample blocks): time-edit playback 2.6 / 2.1 / 2.4 % at 44.1 / 48 / 96 kHz
   (Tracking alone ≈ 1.9 %). Rendering runs on its own thread.
 
+
+---
+
+## Performance pass (0.9.x) — same output, less CPU
+
+### Where the time went (callgrind, Linux build)
+- ~80 % of the detector's instructions were JUCE's fallback FFT (`FFTFallback`, used on Windows and
+  Linux; macOS used vDSP): 3 transforms per frame, 375 frames/s, each a full complex FFT of the next
+  power of two for real data. The detector was 2/3 of `processBlock` in Live / Tracking / Vintage
+  (83 % on Windows CI).
+- PSOLA: per-sample bookkeeping (epoch search call with `lround`, grain-creation call, a 32-float array
+  zeroed and grains copied onto themselves every sample) cost more than the overlap-add itself.
+- HQ: signalsmith-stretch's spectral processing with our 90 ms block / 10 ms interval. Not touched:
+  changing either changes the sound.
+
+### Changes
+1. PSOLA (`PsolaShifter`): the epoch search runs only from the first sample where it can place an
+   epoch (cached rounded period / half window, recomputed on control and epoch changes);
+   `createGrains()` only when a mark is due; no per-sample zero fill, no self-copies. **Bit-exact**:
+   A/B over 25 M samples (mono / stereo, 44.1–96 kHz, 3–100 ms latency, formant shift, latency changes,
+   resets) and 19 plugin renders byte-identical.
+2. Detector: signalsmith-linear real FFTs at the smallest fast size (see Geometry / Per frame above).
+   Same mathematics, float-rounding differences: difference function within 1.3e-5 (relative) of the
+   previous one; the demo voice gives identical voicing and f0 within 0.0013 cents.
+3. Editor: the tuning meter repaints only when what it draws changes (it was repainted on every 30 Hz
+   tick, also with the host stopped; it is not opaque, so its background too), the vibrato view only
+   with new frames. Static screenshots are pixel-identical.
+
+### Equivalence of the detector change
+- 19 renders (all modes, formants, transposition, vibrato, harmonies, stereo, block 37) against the
+  previous build: pitch statistics within 0.08 c, median frame-wise pitch difference ≤ 0.005 c,
+  phase-insensitive spectral distance ≤ 0.04 dB; hard tune, Live and Vintage renders bit-identical or
+  nearly (−144 dB). HQ +12 st: 0.40 dB — the previous build differs from itself by the same 0.41 dB when
+  its input changes by 1 LSB at 24 bits (a phase vocoder integrates tiny frequency differences into
+  phase drift).
+- Synthetic signals: identical decisions except ~0.03 % of frames, all in the first ~15 ms after an
+  abrupt onset from digital silence, where both builds give erratic values; the previous build flips
+  0.11 % of frames when −140 dB of noise is added to its own input.
+
+### CPU after (Linux x64 container, 128-sample blocks, stereo, minimum of 3 runs, % of one core)
+| | 44.1 kHz | 48 kHz | 96 kHz | 192 kHz |
+|---|---|---|---|---|
+| Live | 1.61 → 0.47 | 1.86 → 0.50 | 2.42 → 0.61 | 2.99 → 0.88 |
+| Tracking | 1.76 → 0.47 | 1.70 → 0.48 | 2.01 → 0.62 | 2.85 → 0.85 |
+| HQ | 3.95 → 3.14 | 4.72 → 4.00 | 8.48 → 7.63 | 16.64 → 15.83 |
+| Vintage | 1.49 → 0.48 | 1.55 → 0.51 | 1.95 → 0.66 | 2.73 → 0.97 |
+| Tracking + 4 harmonies | 3.21 → 0.91 | 3.76 → 0.90 | 5.62 → 1.52 | — |
+
+Stereo PSOLA alone at 48 kHz: 0.36 → 0.08–0.13 %. Detector (Alto / Tenor, 48 kHz): 1.13 → 0.32 %.

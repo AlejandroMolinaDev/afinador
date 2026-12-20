@@ -8,7 +8,7 @@
 | [CLAP](https://github.com/free-audio/clap) | 1.2.10 | CLAP API headers | MIT |
 | [clap-helpers](https://github.com/free-audio/clap-helpers) | as pinned by clap-juce-extensions | CLAP helpers | MIT |
 | [signalsmith-stretch](https://github.com/Signalsmith-Audio/signalsmith-stretch) | 1.4.0 | HQ pitch engine | MIT |
-| [signalsmith-linear](https://github.com/Signalsmith-Audio/linear) | 0.6.4 | FFT/STFT used by signalsmith-stretch | MIT |
+| [signalsmith-linear](https://github.com/Signalsmith-Audio/linear) | 0.6.4 | FFT/STFT used by signalsmith-stretch; real FFTs of the pitch detector | MIT |
 | [Catch2](https://github.com/catchorg/Catch2) | v3.16.1 | Unit tests only (not shipped) | BSL-1.0 |
 
 ## CI-only tools (not shipped)

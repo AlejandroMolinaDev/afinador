@@ -42,7 +42,7 @@ Estado por fases (ver especificación original, sección 11).
 - [x] Submódulos `signalsmith-stretch` 1.4.0 y `signalsmith-linear` 0.6.4 (sin FetchContent).
 - [ ] Prueba de escucha en FL (Windows y Mac) de HQ, Vintage y formantes — `docs/TESTING_FL.md`, sección Fase 4.
 - [ ] Cambio de modo a/desde HQ sin hueco: hoy el motor nuevo arranca desde cero (~100 ms de silencio y fundido). Opción: alimentar ambos motores durante un crossfade corto.
-- [ ] CPU de HQ a 96/192 kHz (11–23 % de un núcleo en Linux): procesar HQ a una frecuencia interna de 48 kHz con re-muestreo, o bloque/intervalo escalados.
+- [ ] CPU de HQ a 96/192 kHz (8–16 % de un núcleo en Linux y 12–22 % en la CI de Windows, tras la optimización del detector): procesar HQ a una frecuencia interna de 48 kHz con re-muestreo, o bloque/intervalo escalados. Ambas cambian algo el sonido (banda > 20 kHz, o resolución temporal): decisión del usuario.
 - [ ] Sesgo residual de HQ en transposiciones grandes hacia arriba (~+2 ¢ a +12 st). Investigar con signalsmith (peak mapping) o compensar con la frecuencia detectada.
 - [ ] Formant shift en PSOLA con factores > 2 (p. ej. +12 st + carácter): los granos dejan de solaparse y el sonido se vuelve "zumbante"; documentar o limitar en la UI.
 
@@ -67,7 +67,7 @@ Estado por fases (ver especificación original, sección 11).
 
 ### Fase 7
 - [ ] Prueba en FL: armonías por acordes desde el piano roll (canal MIDI Out → puerto del plugin), MIDI Target y aprender escala — `docs/TESTING_FL.md`, sección Fase 7.
-- [ ] CPU: las voces de armonía comparten el análisis de f0 pero cada una marca sus propias épocas; compartir las épocas de la voz principal ahorraría ~30 % por voz.
+- [ ] CPU: las voces de armonía comparten el análisis de f0 pero cada una marca sus propias épocas. Desde la optimización de 0.9.x la búsqueda de épocas solo corre cuando toca y cada voz cuesta ~0,1 % de un núcleo a 48 kHz; compartir las épocas ahorraría poco.
 - [ ] Armonías en modo HQ usan PSOLA (alineado con la latencia de HQ); un modo HQ para las voces costaría ~5 % de CPU por voz.
 - [ ] Asignación de voces en modo MIDI: hoy voz i = i-ésima nota más grave; opción de "nota más cercana" para voice leading.
 
