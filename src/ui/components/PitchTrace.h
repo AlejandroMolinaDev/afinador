@@ -30,6 +30,9 @@ private:
     double latestTime = 0.0;
     float centreMidi = 60.0f;
     juce::Colour accent;
+    float simplifyPixels = 0.05f; // path simplification tolerance, device pixels (0 = every point)
+
+    friend struct UiTestAccess;
 };
 
 } // namespace novapitch

@@ -1,14 +1,15 @@
 #pragma once
 
 // Test-only access to the editor's private controls and menu handlers
-// (PluginEditor, GraphEditor, NoteKeyboard, TuningMeter and VibratoDisplay
-// declare `friend struct UiTestAccess`).
+// (PluginEditor, GraphEditor, NoteKeyboard, TuningMeter, VibratoDisplay and
+// PitchTrace declare `friend struct UiTestAccess`).
 // Menus: create*Menu() builds exactly the menu the user sees and
 // *MenuItemChosen() runs exactly what clicking an item runs.
 
 #include "ui/PluginEditor.h"
 #include "ui/components/GraphEditor.h"
 #include "ui/components/NoteKeyboard.h"
+#include "ui/components/PitchTrace.h"
 #include "ui/components/TuningMeter.h"
 #include "ui/components/VibratoDisplay.h"
 
@@ -50,6 +51,7 @@ struct UiTestAccess
     static int updates (const TuningMeter& m) { return m.updates; }
     static int paints (const TuningMeter& m) { return m.paints; }
     static int paints (const VibratoDisplay& v) { return v.paints; }
+    static void setSimplifyPixels (PitchTrace& t, float devicePixels) { t.simplifyPixels = devicePixels; }
 
     // NoteKeyboard -------------------------------------------------------------------
     static juce::PopupMenu keyMenu (NoteKeyboard& k, int pc) { return k.createKeyMenu (pc); }
@@ -74,6 +76,7 @@ struct UiTestAccess
     static juce::Slider& retuneSlider (GraphEditor& g) { return g.retuneSlider; }
     static juce::Slider& vibratoSlider (GraphEditor& g) { return g.vibratoSlider; }
     static juce::Slider& formantSlider (GraphEditor& g) { return g.formantSlider; }
+    static void setCullToClip (GraphEditor& g, bool cull) { g.cullToClip = cull; }
 };
 
 } // namespace novapitch

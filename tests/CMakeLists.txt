@@ -63,6 +63,7 @@ add_executable(NovaPitchUiTests
     ui/NotesHarmonyTests.cpp
     ui/GraphEditorTests.cpp
     ui/LifetimeTests.cpp
+    ui/RenderTests.cpp
     ui/UiHarness.h
     ui/UiTestAccess.h
     ui/LayoutChecks.h

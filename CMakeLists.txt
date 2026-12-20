@@ -161,6 +161,7 @@ target_sources(NovaPitchCore INTERFACE
     ${CMAKE_CURRENT_SOURCE_DIR}/src/ui/components/TuningMeter.h
     ${CMAKE_CURRENT_SOURCE_DIR}/src/ui/components/PitchTrace.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/src/ui/components/PitchTrace.h
+    ${CMAKE_CURRENT_SOURCE_DIR}/src/ui/components/PolylineTools.h
     ${CMAKE_CURRENT_SOURCE_DIR}/src/ui/components/LabeledControls.h
     ${CMAKE_CURRENT_SOURCE_DIR}/src/ui/components/VibratoDisplay.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/src/ui/components/VibratoDisplay.h

@@ -85,6 +85,7 @@ private:
     std::vector<float> predicted;
     float predictedRetune = -1.0f, predictedKeep = -1.0f;
     juce::String infoText;
+    bool cullToClip = true; // partial repaints build only what can reach the clip (tests compare with false)
 
     friend class Roll;
     friend struct UiTestAccess;

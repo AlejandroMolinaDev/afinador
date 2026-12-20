@@ -4,6 +4,7 @@
 #include "plugin/PluginProcessor.h"
 #include "plugin/graph/GraphModel.h"
 #include "ui/LookAndFeel.h"
+#include "ui/components/PolylineTools.h"
 
 #include <algorithm>
 #include <cmath>
@@ -20,6 +21,9 @@ constexpr float kKeysWidth = 40.0f;
 constexpr double kMinNoteSeconds = 0.02;
 constexpr double kMinViewSeconds = 0.25, kMaxViewSeconds = 600.0;
 const juce::Colour kCaptureRed { 0xffe5484d };
+/** Partial repaints build curves this far beyond the clip: more than half the widest
+    stroke (4.5 px) plus round caps and joints, and the 9 px line end points. */
+constexpr float kCullMargin = 8.0f;
 
 /** Width of a slider's value box so its widest value text fits (real font). */
 int valueBoxWidth (juce::Slider& s)
@@ -312,6 +316,13 @@ public:
         const auto& captured = model.getCaptured();
         const auto& pending = model.getPendingCapture();
 
+        // A partial repaint (the moving playhead strips, a dragged object) only needs
+        // the part of each curve that can touch the clip. Curves and objects are built
+        // for the clip's x range plus a margin wider than half the widest stroke, so
+        // the pixels inside the clip are the same as with the whole view.
+        const auto clip = owner.cullToClip ? g.getClipBounds().toFloat() : area;
+        const float cullLeft = clip.getX() - kCullMargin, cullRight = clip.getRight() + kCullMargin;
+
         // Level overview (bottom band)
         auto drawLevel = [&] (const std::vector<CaptureFrame>& frames, juce::Colour c) {
             if (frames.empty())
@@ -319,17 +330,29 @@ public:
             const float base = pl.getBottom(), height = 24.0f;
             juce::Path p;
             bool started = false;
+            juce::Point<float> before; // last point left of the cull range: the polygon starts there
+            bool hasBefore = false;
             const double srcEnd = sourceViewEnd();
             for (auto it = visibleBegin (frames); it != frames.end() && it->time <= srcEnd; ++it)
             {
                 const float level = std::clamp ((it->rmsDb + 60.0f) / 60.0f, 0.0f, 1.0f);
                 const float x = xs (it->time), y = base - level * height;
+                if (x < cullLeft)
+                {
+                    before = { x, y };
+                    hasBefore = true;
+                    continue;
+                }
                 if (! started)
                 {
-                    p.startNewSubPath (x, base);
+                    p.startNewSubPath (hasBefore ? before.x : x, base);
+                    if (hasBefore)
+                        p.lineTo (before);
                     started = true;
                 }
                 p.lineTo (x, y);
+                if (x > cullRight)
+                    break;
             }
             if (! started)
                 return;
@@ -344,24 +367,25 @@ public:
         // Captured pitch curve
         auto drawCurve = [&] (const std::vector<CaptureFrame>& frames, juce::Colour c) {
             juce::Path p;
+            ClippedPolyline line (p, cullLeft, cullRight);
             bool open = false;
             double last = -1.0e9;
             const auto begin = visibleBegin (frames);
             const auto count = std::distance (begin, frames.end());
             const size_t stride = static_cast<size_t> (std::max<long> (1, static_cast<long> (count) / static_cast<long> (pl.getWidth() * 3.0f)));
             const double srcEnd = sourceViewEnd();
-            for (auto it = begin; it < frames.end() && it->time <= srcEnd;
+            for (auto it = begin; it < frames.end() && it->time <= srcEnd && ! line.isDone();
                  it += static_cast<long> (std::min<size_t> (stride, static_cast<size_t> (frames.end() - it))))
             {
                 if (it->midi < 0.0f || it->time - last > 0.03 * static_cast<double> (stride))
                     open = false;
                 if (it->midi >= 0.0f)
                 {
-                    const float x = xs (it->time), y = yOf (it->midi);
+                    const juce::Point<float> xy (xs (it->time), yOf (it->midi));
                     if (open)
-                        p.lineTo (x, y);
+                        line.lineTo (xy);
                     else
-                        p.startNewSubPath (x, y);
+                        line.startNewSubPath (xy);
                     open = true;
                 }
                 last = it->time;
@@ -375,10 +399,11 @@ public:
         if (owner.predicted.size() == captured.size())
         {
             juce::Path p;
+            ClippedPolyline line (p, cullLeft, cullRight);
             bool open = false;
             const auto begin = visibleBegin (captured);
             const double srcEnd = sourceViewEnd();
-            for (auto it = begin; it != captured.end() && it->time <= srcEnd; ++it)
+            for (auto it = begin; it != captured.end() && it->time <= srcEnd && ! line.isDone(); ++it)
             {
                 const float out = owner.predicted[static_cast<size_t> (it - captured.begin())];
                 if (out < 0.0f)
@@ -386,11 +411,11 @@ public:
                     open = false;
                     continue;
                 }
-                const float x = xs (it->time), y = yOf (out);
+                const juce::Point<float> xy (xs (it->time), yOf (out));
                 if (open)
-                    p.lineTo (x, y);
+                    line.lineTo (xy);
                 else
-                    p.startNewSubPath (x, y);
+                    line.startNewSubPath (xy);
                 open = true;
             }
             g.setColour (accent.brighter (0.35f));
@@ -406,6 +431,8 @@ public:
             const double e = model.getTimeMap().toOutput (getD (o, GraphIds::end));
             if (e < viewStart || s > viewStart + viewLength)
                 continue;
+            if (xOf (e) < cullLeft || xOf (s) > cullRight)
+                continue; // nothing of it can reach the clip
 
             if (o.hasType (GraphIds::note))
             {

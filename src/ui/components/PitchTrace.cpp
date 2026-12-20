@@ -2,7 +2,9 @@
 
 #include "dsp/PitchUtils.h"
 #include "ui/LookAndFeel.h"
+#include "ui/components/PolylineTools.h"
 
+#include <algorithm>
 #include <cmath>
 
 namespace novapitch
@@ -71,8 +73,13 @@ void PitchTrace::paint (juce::Graphics& g)
     if (count < 2)
         return;
 
+    // ~375 frames/s over a few hundred pixels: several points per pixel and long flat
+    // runs. Points within a twentieth of a device pixel of the line through their
+    // neighbours are left out: the stroke looks the same, with far fewer segments.
+    const float tolerance = simplifyPixels / std::max (0.1f, g.getInternalContext().getPhysicalPixelScaleFactor());
     auto buildPath = [&] (bool output) {
         juce::Path path;
+        SimplifiedPolyline line (path, tolerance);
         bool penDown = false;
         double prevT = 0.0;
         const size_t start = (head + points.size() - count) % points.size();
@@ -93,12 +100,13 @@ void PitchTrace::paint (juce::Graphics& g)
 
             const juce::Point<float> xy { xFor (p.t), yFor (juce::jlimit (lowMidi - 1.0f, highMidi + 1.0f, m)) };
             if (! penDown)
-                path.startNewSubPath (xy);
+                line.startNewSubPath (xy);
             else
-                path.lineTo (xy);
+                line.lineTo (xy);
             penDown = true;
             prevT = p.t;
         }
+        line.endSubPath();
         return path;
     };
 
