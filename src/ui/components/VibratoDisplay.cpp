@@ -34,6 +34,7 @@ void VibratoDisplay::pushFrame (bool voiced, float vibratoCents, float rateHz, f
 
 void VibratoDisplay::paint (juce::Graphics& g)
 {
+    ++paints;
     auto area = getLocalBounds().toFloat();
     g.setColour (Palette::panelRaised);
     g.fillRoundedRectangle (area, 8.0f);

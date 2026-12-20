@@ -785,7 +785,7 @@ void PluginEditor::timerCallback()
         lastFrame.voiced = false; // host stopped calling processBlock: let the meter fade
     else
         trace.repaint();
-    if (currentPage == Page::Vibrato)
+    if (currentPage == Page::Vibrato && gotFrames) // its content only changes with new frames
         vibratoDisplay.repaint();
     if (currentPage == Page::Notes)
     {

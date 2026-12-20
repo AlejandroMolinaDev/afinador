@@ -6,7 +6,9 @@ namespace novapitch
 {
 
 /** Real-time tuning meter: detected note, frequency and a cents scale
-    (-50..+50) with a smoothed needle. Message thread only. */
+    (-50..+50) with a smoothed needle. Message thread only.
+    Repaints only when something it draws changes (it is called at the UI frame
+    rate, also while the host is stopped). */
 class TuningMeter final : public juce::Component
 {
 public:
@@ -21,6 +23,17 @@ public:
     void paint (juce::Graphics&) override;
 
 private:
+    /** Everything paint() draws, at the precision it is drawn. */
+    struct Display
+    {
+        bool voiced = false, active = false, inTune = false, correcting = false;
+        juce::String caption, note, hz, cents, status;
+        float needleCents = 0.0f; // drawn when voiced
+        float confidence = 0.0f;  // 0..1
+    };
+    Display makeDisplay() const;
+    void updateDisplay();
+
     juce::Colour accent;
     bool voiced = false;
     float hz = 0.0f;
@@ -32,6 +45,11 @@ private:
     float targetMidi = -1.0f;
     float correctionCents = 0.0f;
     bool correcting = false;
+
+    Display display; // what is on screen (or about to be)
+    int updates = 0, paints = 0; // UI tests: repaints follow changes, not the timer
+
+    friend struct UiTestAccess;
 };
 
 } // namespace novapitch

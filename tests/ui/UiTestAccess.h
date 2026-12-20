@@ -1,13 +1,16 @@
 #pragma once
 
 // Test-only access to the editor's private controls and menu handlers
-// (PluginEditor, GraphEditor and NoteKeyboard declare `friend struct UiTestAccess`).
+// (PluginEditor, GraphEditor, NoteKeyboard, TuningMeter and VibratoDisplay
+// declare `friend struct UiTestAccess`).
 // Menus: create*Menu() builds exactly the menu the user sees and
 // *MenuItemChosen() runs exactly what clicking an item runs.
 
 #include "ui/PluginEditor.h"
 #include "ui/components/GraphEditor.h"
 #include "ui/components/NoteKeyboard.h"
+#include "ui/components/TuningMeter.h"
+#include "ui/components/VibratoDisplay.h"
 
 namespace novapitch
 {
@@ -40,6 +43,13 @@ struct UiTestAccess
     static void chooseKnobItem (PluginEditor& e, const LabeledKnob& k, int result) { e.knobMenuItemChosen (k.getParameterIndex(), result); }
     static juce::PopupMenu listenMenu (PluginEditor& e) { return e.createListenMenu(); }
     static void chooseListen (PluginEditor& e, int result) { e.listenMenuItemChosen (result); }
+
+    // Live displays: timer updates and real paints ----------------------------------
+    static TuningMeter& meter (PluginEditor& e) { return e.meter; }
+    static VibratoDisplay& vibratoDisplay (PluginEditor& e) { return e.vibratoDisplay; }
+    static int updates (const TuningMeter& m) { return m.updates; }
+    static int paints (const TuningMeter& m) { return m.paints; }
+    static int paints (const VibratoDisplay& v) { return v.paints; }
 
     // NoteKeyboard -------------------------------------------------------------------
     static juce::PopupMenu keyMenu (NoteKeyboard& k, int pc) { return k.createKeyMenu (pc); }

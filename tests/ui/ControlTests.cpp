@@ -597,3 +597,51 @@ TEST_CASE ("Meter, footer, note keyboard and MIDI page follow the audio and MIDI
     h.sendMidi (off);
     CHECK (waitFor ([&] { return UiTestAccess::heldNotesText (h.ed()).isEmpty(); }));
 }
+
+TEST_CASE ("Meter and vibrato view repaint when what they show changes, not on every timer tick", "[ui][live][repaint]")
+{
+    NOVAPITCH_REQUIRE_DISPLAY();
+    Harness h;
+    Bot bot;
+    auto& meter = UiTestAccess::meter (h.ed());
+    REQUIRE (meter.isShowing());
+
+    // The editor's 30 Hz timer updates the meter on every tick, also with the host
+    // stopped. Waiting for a number of those updates (not a fixed time) keeps this
+    // valid on slow CI machines.
+    auto ticks = [&] (int n) {
+        const int target = UiTestAccess::updates (meter) + n;
+        return waitFor ([&] { return UiTestAccess::updates (meter) >= target; }, 15000);
+    };
+    // At most one paint is tolerated in a quiet stretch: the window system may
+    // expose the window once. Repainting on every tick would add ~30.
+    constexpr int kStray = 1;
+
+    // No audio: nothing the meter shows changes, so it is not repainted.
+    REQUIRE (ticks (20));
+    int quiet = UiTestAccess::paints (meter);
+    REQUIRE (ticks (30));
+    CHECK (UiTestAccess::paints (meter) - quiet <= kStray);
+
+    // A sung note: the meter follows it, then fades out and goes quiet again.
+    const int beforeAudio = UiTestAccess::paints (meter);
+    h.feed (signals::vibratoSine (220.0, 5.5, 40.0, Harness::kSampleRate, 0.8));
+    CHECK (UiTestAccess::paints (meter) - beforeAudio >= 5);
+    CHECK (waitFor ([&] { return ! UiTestAccess::lastFrame (h.ed()).voiced; }));
+    REQUIRE (ticks (20)); // hold time (12 ticks) + needle settling
+    quiet = UiTestAccess::paints (meter);
+    REQUIRE (ticks (30));
+    CHECK (UiTestAccess::paints (meter) - quiet <= kStray);
+
+    // Vibrato page: the oscillation view is repainted with new frames only.
+    bot.click (h.get<juce::Button> ("tab3"));
+    REQUIRE (UiTestAccess::currentPage (h.ed()) == 3);
+    auto& vibrato = UiTestAccess::vibratoDisplay (h.ed());
+    REQUIRE (vibrato.isShowing());
+    REQUIRE (ticks (10));
+    const int vibratoQuiet = UiTestAccess::paints (vibrato);
+    REQUIRE (ticks (30));
+    CHECK (UiTestAccess::paints (vibrato) - vibratoQuiet <= kStray);
+    h.feed (signals::vibratoSine (220.0, 5.5, 40.0, Harness::kSampleRate, 0.8));
+    CHECK (UiTestAccess::paints (vibrato) - vibratoQuiet >= 5);
+}

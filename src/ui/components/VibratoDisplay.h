@@ -28,6 +28,9 @@ private:
     float rate = 0.0f, depth = 0.0f;
     int framesSinceDetected = 100000;
     juce::Colour accent;
+    int paints = 0; // UI tests: repainted only when frames arrive
+
+    friend struct UiTestAccess;
 };
 
 } // namespace novapitch
