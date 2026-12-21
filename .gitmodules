@@ -13,3 +13,6 @@
 [submodule "libs/signalsmith-linear"]
 	path = libs/signalsmith-linear
 	url = https://github.com/Signalsmith-Audio/linear.git
+[submodule "libs/pffft"]
+	path = libs/pffft
+	url = https://bitbucket.org/jpommier/pffft.git

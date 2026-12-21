@@ -25,9 +25,9 @@ struct PitchEstimate
 /** Monophonic f0 detector.
 
     - YIN difference function computed through FFT cross-correlation (O(N log N),
-      real FFTs of signalsmith-linear sized to the smallest fast size >= the
-      window: 2^k, 3·2^k or 5·2^k) + cumulative mean normalised difference +
-      parabolic interpolation.
+      real FFTs sized to the smallest fast size >= the window: 2^k, 3·2^k or 5·2^k;
+      PFFFT on Windows / Linux, signalsmith-linear on Accelerate on macOS) +
+      cumulative mean normalised difference + parabolic interpolation.
     - MPM (McLeod) normalised square difference computed from the same terms, used
       as an octave-error validator in Hybrid mode.
     - Analysis runs at 20-40 kHz (decimated, after an anti-alias low-pass): the
@@ -92,6 +92,8 @@ public:
     int getWindowLength() const noexcept { return frameLength; }
     /** Size of the FFTs used for the current window (>= getWindowLength()). */
     int getFftSize() const noexcept { return fftSize; }
+    /** FFT engine of this build ("PFFFT (SIMD)", "signalsmith-linear (Accelerate)"...). */
+    static const char* getFftEngineName() noexcept;
 
     /** Approximate age of a reported estimate, in input samples: half the
         analysis window (its centre) plus the median filter's group delay. */

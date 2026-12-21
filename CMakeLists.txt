@@ -35,6 +35,7 @@ option(NOVAPITCH_BUILD_TESTS        "Build the Catch2 unit tests"               
 option(NOVAPITCH_COPY_AFTER_BUILD   "Copy plugins to the system plugin folders after each build"    OFF)
 option(NOVAPITCH_ENABLE_CLAP        "Build the CLAP format (clap-juce-extensions)"                  ON)
 option(NOVAPITCH_ENABLE_AAX         "Build AAX (requires the AAX SDK + Avid developer account)"     OFF)
+option(NOVAPITCH_USE_PFFFT          "Pitch detector FFTs with PFFFT (SIMD) on Windows / Linux"      ON)
 
 list(APPEND CMAKE_MODULE_PATH "${CMAKE_CURRENT_SOURCE_DIR}/cmake")
 include(CompilerSettings)
@@ -130,6 +131,19 @@ target_sources(NovaPitchDsp INTERFACE
 )
 target_include_directories(NovaPitchDsp INTERFACE ${CMAKE_CURRENT_SOURCE_DIR}/src)
 target_link_libraries(NovaPitchDsp INTERFACE juce::juce_dsp signalsmith-stretch)
+
+# PFFFT (SSE / NEON real FFTs, pinned submodule) for the pitch detector's
+# cross-correlation on Windows and Linux: ~3x faster than signalsmith-linear's
+# portable FFT there. macOS keeps signalsmith-linear, which runs on Accelerate.
+if(NOVAPITCH_USE_PFFFT AND NOT APPLE)
+    if(NOT EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/libs/pffft/pffft.c")
+        message(FATAL_ERROR "Submodules missing. Run: git submodule update --init --recursive")
+    endif()
+    add_library(pffft STATIC libs/pffft/pffft.c libs/pffft/pffft.h)
+    target_include_directories(pffft SYSTEM INTERFACE ${CMAKE_CURRENT_SOURCE_DIR}/libs/pffft)
+    target_compile_definitions(NovaPitchDsp INTERFACE NOVAPITCH_USE_PFFFT=1)
+    target_link_libraries(NovaPitchDsp INTERFACE pffft)
+endif()
 
 # All plugin code lives in an INTERFACE library so the unit tests compile exactly
 # the same sources as the plugin (without the plugin-format wrappers).

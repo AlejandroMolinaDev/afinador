@@ -1,6 +1,7 @@
 #include <catch2/catch_test_macros.hpp>
 #include <catch2/generators/catch_generators.hpp>
 #include <catch2/matchers/catch_matchers_floating_point.hpp>
+#include <juce_core/juce_core.h>
 
 #include "dsp/PitchDetector.h"
 #include "dsp/PitchUtils.h"
@@ -125,6 +126,20 @@ TEST_CASE ("FFT difference function equals the direct YIN sum", "[pitch]")
         maxRel = std::max (maxRel, rel);
     }
     CHECK (maxRel < 1.0e-3);
+}
+
+TEST_CASE ("The detector's FFTs run on PFFFT on Windows and Linux, on Accelerate on macOS", "[pitch]")
+{
+    const juce::String engine (PitchDetector::getFftEngineName());
+    INFO ("FFT engine: " << engine);
+   #if NOVAPITCH_USE_PFFFT
+    CHECK (engine.startsWith ("PFFFT"));
+   #if defined(__x86_64__) || defined(_M_X64) || defined(__aarch64__) || defined(_M_ARM64)
+    CHECK (engine == "PFFFT (SIMD)"); // SSE / NEON, never the scalar fallback on our targets
+   #endif
+   #elif JUCE_MAC
+    CHECK (engine.contains ("Accelerate"));
+   #endif
 }
 
 TEST_CASE ("Sines are detected within 5 cents across profiles and sample rates", "[pitch][accuracy]")

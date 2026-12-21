@@ -39,7 +39,7 @@ int main()
     constexpr double seconds = 10.0;
     constexpr int block = 128;
 
-    std::printf ("PitchDetector (mono), %d-sample blocks, %.0f s of audio\n", block, seconds);
+    std::printf ("PitchDetector (mono), %d-sample blocks, %.0f s of audio, FFT: %s\n", block, seconds, dsp::PitchDetector::getFftEngineName());
     std::printf ("%-22s %10s %10s %10s %10s\n", "profile", "44.1k", "48k", "96k", "192k");
     for (int p = 0; p < dsp::kNumInputProfiles; ++p)
     {

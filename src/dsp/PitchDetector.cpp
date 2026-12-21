@@ -4,38 +4,177 @@
 #include <juce_core/juce_core.h>
 #include <signalsmith-linear/fft.h>
 
+#if NOVAPITCH_USE_PFFFT
+ #include <pffft.h>
+#endif
+
 #include <algorithm>
 #include <cmath>
 
 namespace novapitch::dsp
 {
 
-/** Real FFTs for the cross-correlation, one per window size of the profiles
-    (created in prepare(): switching profile never allocates), and their work
-    buffers. signalsmith-linear's RealFFT runs a half-size complex FFT (on
-    Accelerate on Apple platforms), allocates nothing and takes no lock after
-    resize(); its transforms are not normalised. */
+/** Real FFTs for the cross-correlation r(τ) = Σ_{j<W} x[j] x[j+τ], one per window
+    size of the profiles (created in prepare(): switching profile never allocates),
+    and their work buffers. Nothing here allocates or locks after prepare().
+
+    - Windows / Linux (NOVAPITCH_USE_PFFFT): PFFFT (SSE / NEON). The first W samples
+      are time-reversed, so the cross-correlation is PFFFT's own convolution
+      product in its internal spectrum layout (no reordering): r(τ) is the
+      circular convolution at τ + W − 1, free of wrap-around for M >= N.
+    - macOS: signalsmith-linear's RealFFT, which runs on Accelerate there:
+      IFFT(conj(A) · B), with DC and Nyquist packed in bin 0.
+    Neither transform is normalised: the 1 / M is folded into the product. */
 struct PitchDetector::Fft
 {
-    using RealFft = signalsmith::linear::RealFFT<float>;
-
+    /** Smallest "fast" size (2^k, 3·2^k, 5·2^k) >= the window: r(τ) for τ <= τmax + 1
+        only needs M >= N - 1. Such sizes are multiples of 32, as PFFFT requires. */
     static int sizeFor (int frameLength)
     {
-        // r(τ) for τ <= τmax + 1 only needs M >= N - 1 (no circular wrap), so the
-        // smallest fast size (2^k, 3·2^k, 5·2^k) at or above the window is enough.
-        return static_cast<int> (RealFft::fastSizeAbove (static_cast<size_t> (frameLength)));
+        return static_cast<int> (signalsmith::linear::RealFFT<float>::fastSizeAbove (static_cast<size_t> (frameLength)));
     }
 
+    std::array<int, kNumInputProfiles> profileSlot {}, profileSize {};
+
+#if NOVAPITCH_USE_PFFFT
+    struct AlignedFree
+    {
+        void operator() (float* p) const noexcept { pffft_aligned_free (p); }
+    };
+    struct SetupFree
+    {
+        void operator() (PFFFT_Setup* s) const noexcept { pffft_destroy_setup (s); }
+    };
+    using Buffer = std::unique_ptr<float[], AlignedFree>;
+
+    static Buffer allocate (int n)
+    {
+        Buffer buffer (static_cast<float*> (pffft_aligned_malloc (sizeof (float) * static_cast<size_t> (n))));
+        std::fill (buffer.get(), buffer.get() + n, 0.0f);
+        return buffer;
+    }
+
+    struct Bank
+    {
+        int size = 0;
+        std::unique_ptr<PFFFT_Setup, SetupFree> setup;
+    };
+    std::vector<Bank> banks;
+    Buffer a, b, spectrumA, spectrumB, corr, work; // aligned for SIMD; a / b keep their zero padding
+    int capacity = 0;
+
+    /** Index of the bank of this size, created if needed (prepare() only). Returns -1
+        if PFFFT does not take the size. */
+    int addSize (int size)
+    {
+        for (size_t i = 0; i < banks.size(); ++i)
+            if (banks[i].size == size)
+                return static_cast<int> (i);
+        std::unique_ptr<PFFFT_Setup, SetupFree> setup (pffft_new_setup (size, PFFFT_REAL));
+        if (setup == nullptr)
+            return -1;
+        banks.push_back ({ size, std::move (setup) });
+        return static_cast<int> (banks.size()) - 1;
+    }
+
+    void allocateBuffers (int maxSize)
+    {
+        capacity = maxSize;
+        for (auto* buffer : { &a, &b, &spectrumA, &spectrumB, &corr, &work })
+            *buffer = allocate (maxSize);
+    }
+
+    void clearPadding() noexcept
+    {
+        std::fill (a.get(), a.get() + capacity, 0.0f);
+        std::fill (b.get(), b.get() + capacity, 0.0f);
+    }
+
+    /** Returns r with r[τ] for τ = 0 .. N - W - 2. */
+    const float* correlate (int slot, const float* x, int W, int N) noexcept
+    {
+        const auto& bank = banks[static_cast<size_t> (slot)];
+        const auto* setup = bank.setup.get();
+        for (int k = 0; k < W; ++k)
+            a[static_cast<size_t> (k)] = x[W - 1 - k]; // zeros past W stay
+        std::copy (x, x + N, b.get());                  // zeros past N stay
+        pffft_transform (setup, a.get(), spectrumA.get(), work.get(), PFFFT_FORWARD);
+        pffft_transform (setup, b.get(), spectrumB.get(), work.get(), PFFFT_FORWARD);
+        std::fill (corr.get(), corr.get() + bank.size, 0.0f);
+        pffft_zconvolve_accumulate (setup, spectrumA.get(), spectrumB.get(), corr.get(), 1.0f / static_cast<float> (bank.size));
+        pffft_transform (setup, corr.get(), corr.get(), work.get(), PFFFT_BACKWARD);
+        return corr.get() + (W - 1);
+    }
+
+    static const char* engineName() noexcept { return pffft_simd_size() > 1 ? "PFFFT (SIMD)" : "PFFFT (scalar)"; }
+#else
+    using RealFft = signalsmith::linear::RealFFT<float>;
     struct Bank
     {
         int size = 0;
         std::unique_ptr<RealFft> fft;
     };
     std::vector<Bank> banks;
-
-    std::vector<float> a, b;         // time inputs: first W / N samples, zero-padded to the size
+    std::vector<float> a, b;           // time inputs: first W / N samples, zero-padded to the size
     std::vector<float> aR, aI, bR, bI; // half spectra (bin 0 packs DC + Nyquist)
-    std::vector<float> corr;         // r(τ) out of the inverse transform
+    std::vector<float> corr;           // r(τ) out of the inverse transform
+
+    int addSize (int size)
+    {
+        for (size_t i = 0; i < banks.size(); ++i)
+            if (banks[i].size == size)
+                return static_cast<int> (i);
+        banks.push_back ({ size, std::make_unique<RealFft> (static_cast<size_t> (size)) });
+        return static_cast<int> (banks.size()) - 1;
+    }
+
+    void allocateBuffers (int maxSize)
+    {
+        for (auto* v : { &a, &b, &corr })
+            v->assign (static_cast<size_t> (maxSize), 0.0f);
+        for (auto* v : { &aR, &aI, &bR, &bI })
+            v->assign (static_cast<size_t> (maxSize / 2), 0.0f);
+    }
+
+    void clearPadding() noexcept
+    {
+        std::fill (a.begin(), a.end(), 0.0f);
+        std::fill (b.begin(), b.end(), 0.0f);
+    }
+
+    /** Returns r with r[τ] for τ = 0 .. N - W - 2. */
+    const float* correlate (int slot, const float* x, int W, int N) noexcept
+    {
+        const auto& bank = banks[static_cast<size_t> (slot)];
+        auto& transform = *bank.fft;
+        const int half = bank.size / 2;
+        std::copy (x, x + W, a.begin()); // zeros past W stay
+        std::copy (x, x + N, b.begin()); // zeros past N stay
+        transform.fft (a.data(), aR.data(), aI.data());
+        transform.fft (b.data(), bR.data(), bI.data());
+
+        // conj(A) · B / M. Bin 0 packs two real bins: DC (real part) and Nyquist (imaginary part).
+        const float scale = 1.0f / static_cast<float> (bank.size);
+        aR[0] = aR[0] * bR[0] * scale;
+        aI[0] = aI[0] * bI[0] * scale;
+        for (int k = 1; k < half; ++k)
+        {
+            const size_t i = static_cast<size_t> (k);
+            const float ar = aR[i], ai = aI[i];
+            const float br = bR[i], bi = bI[i];
+            aR[i] = (ar * br + ai * bi) * scale;
+            aI[i] = (ar * bi - ai * br) * scale;
+        }
+        transform.ifft (aR.data(), aI.data(), corr.data());
+        return corr.data();
+    }
+
+   #if defined(SIGNALSMITH_USE_ACCELERATE)
+    static const char* engineName() noexcept { return "signalsmith-linear (Accelerate)"; }
+   #else
+    static const char* engineName() noexcept { return "signalsmith-linear"; }
+   #endif
+#endif
 };
 
 namespace
@@ -78,6 +217,8 @@ float parabolicVertex (const std::vector<float>& f, int i, int lo, int hi) noexc
 PitchDetector::PitchDetector() = default;
 PitchDetector::~PitchDetector() = default;
 
+const char* PitchDetector::getFftEngineName() noexcept { return Fft::engineName(); }
+
 //==============================================================================
 void PitchDetector::prepare (double sampleRate, Config newConfig)
 {
@@ -119,15 +260,20 @@ void PitchDetector::prepare (double sampleRate, Config newConfig)
     int maxSize = 0;
     for (int i = 0; i < kNumInputProfiles; ++i)
     {
-        const int size = Fft::sizeFor (geometryFor (inputProfileFromIndex (i)).frameLength);
+        const int frameSize = geometryFor (inputProfileFromIndex (i)).frameLength;
+        int size = Fft::sizeFor (frameSize);
+        int slot = fft->addSize (size);
+        if (slot < 0) // not expected (fast sizes suit every engine): a power of two always does
+        {
+            size = 1 << nextPow2Order (std::max (32, frameSize));
+            slot = fft->addSize (size);
+        }
+        jassert (slot >= 0);
+        fft->profileSlot[static_cast<size_t> (i)] = std::max (0, slot);
+        fft->profileSize[static_cast<size_t> (i)] = size;
         maxSize = std::max (maxSize, size);
-        if (std::none_of (fft->banks.begin(), fft->banks.end(), [size] (const Fft::Bank& b) { return b.size == size; }))
-            fft->banks.push_back ({ size, std::make_unique<Fft::RealFft> (static_cast<size_t> (size)) });
     }
-    for (auto* v : { &fft->a, &fft->b, &fft->corr })
-        v->assign (static_cast<size_t> (maxSize), 0.0f);
-    for (auto* v : { &fft->aR, &fft->aI, &fft->bR, &fft->bI })
-        v->assign (static_cast<size_t> (maxSize / 2), 0.0f);
+    fft->allocateBuffers (maxSize);
 
     const int ringSize = 1 << nextPow2Order (maxFrame + 1024 + 1);
     ring.assign (static_cast<size_t> (ringSize), 0.0f);
@@ -217,14 +363,10 @@ void PitchDetector::configureForProfile() noexcept
 
     // FFT of this window size (created in prepare()). The time buffers keep their
     // zero padding between frames: clear them once for the new W / N.
-    fftSize = Fft::sizeFor (frameLength);
-    fftSlot = 0;
-    for (size_t i = 0; i < fft->banks.size(); ++i)
-        if (fft->banks[i].size == fftSize)
-            fftSlot = static_cast<int> (i);
-    jassert (fft->banks[static_cast<size_t> (fftSlot)].size == fftSize);
-    std::fill (fft->a.begin(), fft->a.end(), 0.0f);
-    std::fill (fft->b.begin(), fft->b.end(), 0.0f);
+    const auto profileIndex = static_cast<size_t> (static_cast<int> (profile));
+    fftSlot = fft->profileSlot[profileIndex];
+    fftSize = fft->profileSize[profileIndex];
+    fft->clearPadding();
 
     highPass.setHighPass (analysisRate, std::max (15.0, 0.5 * static_cast<double> (range.minHz)), 0.70710678);
 
@@ -289,34 +431,11 @@ int PitchDetector::process (const float* mono, int numSamples) noexcept
 //==============================================================================
 void PitchDetector::computeDifferenceFunctions (const float* x) noexcept
 {
-    auto& f = *fft;
-    auto& transform = *f.banks[static_cast<size_t> (fftSlot)].fft;
     const int W = integrationLength;
     const int N = frameLength;
-    const int half = fftSize / 2;
 
-    // Cross-correlation r(τ) = Σ_{j<W} x[j] x[j+τ] via FFT: IFFT(conj(A) · B).
-    // a / b hold zeros past W / N (cleared when the profile changes).
-    std::copy (x, x + W, f.a.begin());
-    std::copy (x, x + N, f.b.begin());
-    transform.fft (f.a.data(), f.aR.data(), f.aI.data());
-    transform.fft (f.b.data(), f.bR.data(), f.bI.data());
-
-    // conj(A) · B, with the 1 / M of the (unnormalised) inverse folded in. Bin 0
-    // packs two real bins: DC in the real part, Nyquist in the imaginary part.
-    const float scale = 1.0f / static_cast<float> (fftSize);
-    f.aR[0] = f.aR[0] * f.bR[0] * scale;
-    f.aI[0] = f.aI[0] * f.bI[0] * scale;
-    for (int k = 1; k < half; ++k)
-    {
-        const size_t i = static_cast<size_t> (k);
-        const float ar = f.aR[i], ai = f.aI[i];
-        const float br = f.bR[i], bi = f.bI[i];
-        f.aR[i] = (ar * br + ai * bi) * scale;
-        f.aI[i] = (ar * bi - ai * br) * scale;
-    }
-    transform.ifft (f.aR.data(), f.aI.data(), f.corr.data());
-    const auto& r = f.corr;
+    // Cross-correlation r(τ) = Σ_{j<W} x[j] x[j+τ] for τ = 0 .. τmax + 1, via FFT.
+    const float* r = fft->correlate (fftSlot, x, W, N);
 
     energyPrefix[0] = 0.0;
     for (int i = 0; i < N; ++i)
