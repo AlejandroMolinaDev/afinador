@@ -39,6 +39,9 @@ int main()
     constexpr double seconds = 10.0;
     constexpr int block = 128;
 
+    // CI runners differ from run to run: the CPU model tells which numbers are comparable.
+    std::printf ("CPU: %s (%d logical cores)\n\n", juce::SystemStats::getCpuModel().toRawUTF8(), juce::SystemStats::getNumCpus());
+
     std::printf ("PitchDetector (mono), %d-sample blocks, %.0f s of audio, FFT: %s\n", block, seconds, dsp::PitchDetector::getFftEngineName());
     std::printf ("%-22s %10s %10s %10s %10s\n", "profile", "44.1k", "48k", "96k", "192k");
     for (int p = 0; p < dsp::kNumInputProfiles; ++p)
