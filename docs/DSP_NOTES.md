@@ -611,6 +611,22 @@ move in the graph view rebuilt the whole visible capture for two 8 px strips.
 - CPU (Linux, min of 3 runs, % of one core, 48 kHz): detector (Alto / Tenor) 0.29 → 0.16; Live
   0.50 → 0.31, Tracking 0.48 → 0.30, Vintage 0.51 → 0.34, harmonies 0.90 → 0.73 (these include
   round 2). Against the original 0.9.0: Tracking −82 %.
+
+CI runners (CPU benchmark step, run 30 → 32, 48 kHz, % of one core; one run each). Since run 32 the
+benchmark prints the CPU (run 32: Windows AMD EPYC 9V45, macOS Apple M1 virtual, Linux Xeon 6973P-C;
+run 30's are unknown). HQ, almost untouched by this round, tells whether two runs are comparable:
+
+| | Windows x64 (PFFFT) | macOS (Accelerate, no change) | Linux x64 (PFFFT) |
+|---|---|---|---|
+| Detector (Alto / Tenor) | 0.30 → 0.16 | 0.33 → 0.28 | 0.25 → 0.14 |
+| Live | 0.43 → 0.31 | 0.36 → 0.45 | 0.37 → 0.27 |
+| Tracking | 0.44 → 0.31 | 0.36 → 0.33 | 0.37 → 0.27 |
+| Vintage | 0.45 → 0.31 | 0.40 → 0.36 | 0.37 → 0.27 |
+| Tracking + 4 harmonies | 0.92 → 0.83 | 1.25 → 0.83 | 0.76 → 0.71 |
+| HQ (reference) | 2.89 → 3.03 | 2.89 → 2.94 | 2.65 → 3.07 |
+
+macOS runs the same code as before: its differences are the runner's noise. On Linux the second
+machine is slower (HQ +16 %), so the gain there is larger than the table shows.
 - Tried and dropped: `SIGNALSMITH_USE_PFFFT` for HQ (signalsmith-stretch's FFTs through PFFFT):
   5–10 %, within the noise of the measurement, and it would change the rounding of HQ and of the
   time-edit renders.
