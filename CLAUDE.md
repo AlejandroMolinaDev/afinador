@@ -35,7 +35,7 @@ Test layers (all in CI on Windows, macOS, Linux — `.github/workflows/build.yml
 - `src/dsp/` pure DSP: `PitchDetector` (YIN + MPM), `NoteMapper` / `Scales`, `CorrectionCurve`, `PsolaShifter`, `HqShifter` (signalsmith-stretch), `Vibrato*`, `HarmonyEngine`, `KeyDetector`, `graph/{CorrectionTrack,TimeMap}`.
 - `src/plugin/`: `NovaPitchProcessor` (32-sample sub-blocks: detector → mapper → curve → shifter), `Parameters` (96 params), `PresetManager` (factory + user, A/B, "*"), `MidiLearn`, `graph/*` (GraphModel, capture, time render), `InstanceRegistry`.
 - `src/ui/`: `PluginEditor` (760×640 content scaled 75–200 %, 7 tabs, Auto/Gráfico), `components/*` (GraphEditor, NoteKeyboard, meter, trace…), `LookAndFeel`.
-- `libs/` submodules: JUCE 8.0.15, clap-juce-extensions, signalsmith-stretch / linear, Catch2.
+- `libs/` submodules: JUCE 8.0.15, clap-juce-extensions, signalsmith-stretch / linear, PFFFT (detector FFTs on Windows / Linux), Catch2.
 
 ## Workflow
 Build, run unit + UI tests + host test, commit, push to the session branch, check CI on the 3 platforms, record decisions in `docs/DECISIONES.md`.

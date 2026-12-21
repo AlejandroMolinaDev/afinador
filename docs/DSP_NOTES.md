@@ -49,11 +49,16 @@ input (mono sum of all input channels, NaN/Inf -> 0)
   instrument profile) hop = max(base, N/12) to bound CPU.
 
 ### Per frame
-1. r(τ) = Σ_{j<W} x_j x_{j+τ} via FFT: IFFT(conj(FFT(x[0..W))) · FFT(x[0..N))), with
-   signalsmith-linear's `RealFFT<float>` (half-size complex FFT; Accelerate on Apple platforms;
-   no allocation or lock after `resize()`). Its transforms are not normalised: the 1/M is folded
-   into the cross spectrum; bin 0 packs DC (real part) and Nyquist (imaginary part). The zero
-   padding of the two input buffers is cleared when the profile changes, not every frame.
+1. r(τ) = Σ_{j<W} x_j x_{j+τ} via FFT, no allocation or lock after `prepare()`:
+   - Windows / Linux: PFFFT (SSE / NEON, `libs/pffft`). The first W samples are time-reversed, so
+     r(τ) is PFFFT's own convolution product (`pffft_zconvolve_accumulate`, internal spectrum
+     layout, no reordering): r(τ) = (rev(x[0..W)) ⊛ x[0..N))(τ + W − 1), free of wrap-around for
+     M ≥ N.
+   - macOS: signalsmith-linear's `RealFFT<float>` on Accelerate: IFFT(conj(FFT(x[0..W))) ·
+     FFT(x[0..N))), bin 0 packing DC (real part) and Nyquist (imaginary part).
+   Neither transform is normalised: the 1/M is folded into the product. The zero padding of the
+   input buffers is cleared when the profile changes, not every frame. `PitchDetector::
+   getFftEngineName()` says which one a build uses (printed by the CPU benchmark).
 2. Energy terms by prefix sums: m(τ) = Σ x_j² + Σ x_{j+τ}²; YIN difference d(τ) = m(τ) − 2r(τ).
    Unit test checks it against the direct O(N²) sum for every profile at 44.1 / 48 / 96 / 192 kHz,
    on a sawtooth and on white noise, every lag (relative error < 1e-3; measured ≤ 1.1e-5).
@@ -93,18 +98,18 @@ input (mono sum of all input channels, NaN/Inf -> 0)
 - Real octave leap (200 → 400 Hz) followed within ~80 ms.
 - YIN alone and MPM alone both < 5 cents on sines (kept selectable: `Config::algorithm`).
 
-### CPU (128-sample blocks, Linux x64 container, % of one core, signalsmith-linear real FFT)
+### CPU (128-sample blocks, Linux x64 container, % of one core, PFFFT)
 | Profile | 44.1 kHz | 48 kHz | 96 kHz | 192 kHz |
 |---|---|---|---|---|
-| Soprano | 0.17 % | 0.20 % | 0.23 % | 0.27 % |
-| Alto / Tenor | 0.31 % | 0.32 % | 0.36 % | 0.39 % |
-| Voz grave masculina | 0.35 % | 0.40 % | 0.47 % | 0.49 % |
-| Instrumento | 0.35 % | 0.36 % | 0.39 % | 0.44 % |
-| Instrumento grave | 0.37 % | 0.43 % | 0.45 % | 0.50 % |
+| Soprano | 0.10 % | 0.12 % | 0.14 % | 0.19 % |
+| Alto / Tenor | 0.15 % | 0.16 % | 0.18 % | 0.24 % |
+| Voz grave masculina | 0.18 % | 0.33 % | 0.36 % | 0.29 % |
+| Instrumento | 0.22 % | 0.20 % | 0.21 % | 0.28 % |
+| Instrumento grave | 0.18 % | 0.21 % | 0.23 % | 0.29 % |
 
 Until 0.9.0 the detector used `juce::dsp::FFT` (on Windows / Linux its fallback engine: a full complex
-FFT for real data, next power of two, a SpinLock in `perform()`): 0.7–1.5 % on the same machine, see
-"Performance pass" below. CI prints the table for Windows, macOS and Linux in the run summary.
+FFT for real data, next power of two, a SpinLock in `perform()`): 0.7–1.5 % on the same machine; with
+signalsmith-linear's portable FFT 0.17–0.50 %. See "Performance pass" below. CI prints the table for Windows, macOS and Linux in the run summary.
 Analysing at 40–48 kHz instead of 20–40 kHz cost 2–4× more for the same accuracy.
 
 ### Known limitations / next steps
@@ -589,3 +594,23 @@ move in the graph view rebuilt the whole visible capture for two 8 px strips.
   dominates, so the gain is small there.
 - Tried and dropped: mitered / bevelled joints (2–3× faster strokes, but note steps visibly change,
   up to 178 / 255) and spacing-based decimation (corners move).
+
+### Round 3: PFFFT for the detector (Windows, Linux)
+- PFFFT, the original by Julien Pommier (two files, SSE / NEON, pinned submodule), runs the
+  detector's whole cross-correlation 2.8–3.4× faster than signalsmith-linear's portable FFT for our
+  sizes (320–2048). The maintained fork (runtime dispatch to AVX2 / FMA) was 3.1–4.3×, i.e. ~8 % of
+  the detector more, but brings nested submodules, a much larger build and results that depend on
+  the CPU; the original gives the same results on every x86 CPU (renders reproducible across
+  machines). macOS keeps signalsmith-linear on Accelerate.
+- Same equivalence checks as the first FFT change: the demo voice gives identical decisions (f0
+  within 0.0013 c); the difference function is within 1.3e-5 (relative) of signalsmith's; decision
+  flips on synthetic signals ~0.03 % of frames, all in the first frames after an abrupt onset from
+  digital silence (the previous detector flips 0.16 % of frames when −140 dB of noise is added to
+  its input); 12 of 19 renders identical at 24 bits, the others within 0.08 c in pitch statistics
+  and 0.04 dB in spectrum (HQ +12 st 0.43 dB, its usual sensitivity).
+- CPU (Linux, min of 3 runs, % of one core, 48 kHz): detector (Alto / Tenor) 0.29 → 0.16; Live
+  0.50 → 0.31, Tracking 0.48 → 0.30, Vintage 0.51 → 0.34, harmonies 0.90 → 0.73 (these include
+  round 2). Against the original 0.9.0: Tracking −82 %.
+- Tried and dropped: `SIGNALSMITH_USE_PFFFT` for HQ (signalsmith-stretch's FFTs through PFFFT):
+  5–10 %, within the noise of the measurement, and it would change the rounding of HQ and of the
+  time-edit renders.

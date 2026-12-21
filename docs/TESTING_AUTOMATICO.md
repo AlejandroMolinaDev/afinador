@@ -6,13 +6,13 @@ Mientras no se pueda probar en FL Studio, NovaPitch se verifica con varias capas
 
 | Capa | Qué hace | Cómo se ejecuta |
 |---|---|---|
-| **Unitarias y DSP** (`NovaPitchTests`, 106 casos) | Detección, corrección, formantes, vibrato, armonías, MIDI, presets, A/B, estado, modo gráfico, tiempo real sin reservas de memoria, y compatibilidad con proyectos guardados (códigos del plugin, lista de parámetros y estado de 0.9.0 congelados) | `ctest --test-dir build` |
+| **Unitarias y DSP** (`NovaPitchTests`, 107 casos) | Detección, corrección, formantes, vibrato, armonías, MIDI, presets, A/B, estado, modo gráfico, tiempo real sin reservas de memoria, y compatibilidad con proyectos guardados (códigos del plugin, lista de parámetros y estado de 0.9.0 congelados) | `ctest --test-dir build` |
 | **Interfaz** (`NovaPitchUiTests`, 26 casos, ~5000 comprobaciones) | El editor real en una ventana del escritorio, manejado con ratón y teclado: cada control, cada pestaña, menús, diálogos, el modo gráfico completo; maquetación en 75/100/150/200 %; capturas de cada escenario; el medidor y la vista de vibrato solo se repintan cuando cambia lo que muestran; los atajos de dibujo (repintado parcial del modo gráfico, traza simplificada) dan la misma imagen | igual (en Linux bajo `xvfb-run -a`) |
 | **Host test** (`NovaPitchHostTest`) | Carga el **binario** VST3 / AU como un DAW: 6 frecuencias × 4 tamaños de bloque con bloques irregulares y vacíos, automatización, MIDI, bypass, latencia medida = informada, guardar/reabrir, 8 instancias, mono/estéreo, editor abierto/cerrado con audio, modo gráfico con transporte | `NovaPitchHostTest <plugin> --editor` |
 | **Ventana real de host** | El editor que dibuja el propio binario VST3/AU, incrustado en una ventana de host al 100 % y al 200 % (redimensionado por `checkSizeConstraint`/`onSize`, como FL) con audio sonando; en Linux se captura la pantalla y se comprueba que se ve el plugin | `NovaPitchHostTest <plugin> --show-editor <carpeta>` |
 | **Validadores** | pluginval (nivel 10), clap-validator, auval estricto | CI |
 | **Instaladores** | Se construyen, se instalan como un usuario, se prueba el plugin instalado y se desinstala (Windows y macOS) | CI |
-| **Rendimiento y audio** | CPU por perfil y frecuencia, render offline y gráfica de afinación de una frase sintética; la función diferencia del detector (FFT) coincide con la suma directa en los 5 perfiles × 4 frecuencias | `NovaPitchBench`, `tools/demo/run_demo.sh` |
+| **Rendimiento y audio** | CPU por perfil y frecuencia, render offline y gráfica de afinación de una frase sintética; la función diferencia del detector (FFT) coincide con la suma directa en los 5 perfiles × 4 frecuencias, y cada plataforma usa su motor de FFT (PFFFT en Windows / Linux, Accelerate en macOS) | `NovaPitchBench`, `tools/demo/run_demo.sh` |
 
 ### Cómo funcionan las pruebas de interfaz
 
