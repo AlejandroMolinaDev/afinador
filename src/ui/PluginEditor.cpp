@@ -193,9 +193,6 @@ PluginEditor::PluginEditor (NovaPitchProcessor& p)
         b.setComponentID ("voice" + juce::String (v + 1));
         b.setRadioGroupId (2002);
         b.setClickingTogglesState (true);
-        b.setColour (juce::TextButton::buttonColourId, Palette::panelRaised);
-        b.setColour (juce::TextButton::textColourOffId, Palette::textMuted);
-        b.setColour (juce::TextButton::textColourOnId, Palette::background);
         b.onClick = [this, v] { if (voiceButtons[static_cast<size_t> (v)].getToggleState()) selectVoice (v); };
         pages[4].addAndMakeVisible (b);
     }
@@ -243,9 +240,7 @@ PluginEditor::PluginEditor (NovaPitchProcessor& p)
         t.setButtonText (u8 (tabNames[i]));
         t.setRadioGroupId (1001);
         t.setClickingTogglesState (true);
-        t.setColour (juce::TextButton::buttonColourId, Palette::panel);
-        t.setColour (juce::TextButton::textColourOffId, Palette::textMuted);
-        t.setColour (juce::TextButton::textColourOnId, Palette::background);
+        setTabStyle (t);
         t.setComponentID ("tab" + juce::String (static_cast<int> (i)));
         t.onClick = [this, i] { if (tabs[i].getToggleState()) showPage (static_cast<Page> (i)); };
         content.addAndMakeVisible (t);
@@ -275,15 +270,14 @@ PluginEditor::PluginEditor (NovaPitchProcessor& p)
                           "y las notas no cambian). En ··· puedes copiar una en la otra. Se guarda con el proyecto."));
         b.setRadioGroupId (1004);
         b.setClickingTogglesState (true);
-        b.setColour (juce::TextButton::buttonColourId, Palette::panelRaised);
-        b.setColour (juce::TextButton::textColourOffId, Palette::textMuted);
-        b.setColour (juce::TextButton::textColourOnId, Palette::background);
         b.onClick = [this, i] {
             if (abButtons[static_cast<size_t> (i)].getToggleState())
                 processor.getPresetManager().selectSlot (i);
         };
         content.addAndMakeVisible (b);
     }
+    abButtons[0].setConnectedEdges (juce::Button::ConnectedOnRight);
+    abButtons[1].setConnectedEdges (juce::Button::ConnectedOnLeft);
     abButtons[static_cast<size_t> (processor.getPresetManager().getActiveSlot())].setToggleState (true, juce::dontSendNotification);
     prevPreset.setTooltip (u8 ("Preset anterior"));
     nextPreset.setTooltip (u8 ("Preset siguiente"));
@@ -314,9 +308,6 @@ PluginEditor::PluginEditor (NovaPitchProcessor& p)
     {
         b->setRadioGroupId (1003);
         b->setClickingTogglesState (true);
-        b->setColour (juce::TextButton::buttonColourId, Palette::panelRaised);
-        b->setColour (juce::TextButton::textColourOffId, Palette::textMuted);
-        b->setColour (juce::TextButton::textColourOnId, Palette::background);
         content.addAndMakeVisible (b);
     }
     autoButton.setComponentID ("modeAuto");
@@ -345,8 +336,7 @@ PluginEditor::PluginEditor (NovaPitchProcessor& p)
     };
     for (auto* b : { &listenButton, &syncButton })
     {
-        b->setColour (juce::TextButton::buttonColourId, Palette::panelRaised);
-        b->setColour (juce::TextButton::textColourOffId, Palette::textPrimary.withAlpha (0.85f));
+        setQuiet (*b);
         content.addAndMakeVisible (b);
     }
 
@@ -363,6 +353,8 @@ PluginEditor::PluginEditor (NovaPitchProcessor& p)
     trace.setAccent (lookAndFeel.getAccent());
     graphEditor->setAccent (lookAndFeel.getAccent());
     noteKeyboard->setAccent (lookAndFeel.getAccent());
+
+    sendLookAndFeelChange(); // the knobs' value boxes were built before they had this look
 
     setResizable (true, true);
     setResizeLimits (kBaseWidth * 3 / 4, kBaseHeight * 3 / 4, kBaseWidth * 2, kBaseHeight * 2);
@@ -476,8 +468,8 @@ juce::PopupMenu PluginEditor::createOptionsMenu()
 
     juce::PopupMenu accents;
     for (size_t i = 0; i < std::size (kAccents); ++i)
-        accents.addItem (100 + static_cast<int> (i), u8 (kAccents[i].name), true,
-                         lookAndFeel.getAccent() == juce::Colour (kAccents[i].argb));
+        accents.addColouredItem (100 + static_cast<int> (i), u8 (kAccents[i].name), juce::Colour (kAccents[i].argb), true,
+                                 lookAndFeel.getAccent() == juce::Colour (kAccents[i].argb));
 
     juce::PopupMenu menu;
     menu.setLookAndFeel (&lookAndFeel); // JUCE menus don't inherit the target's look
@@ -784,10 +776,13 @@ void PluginEditor::timerCallback()
     if (! gotFrames)
         lastFrame.voiced = false; // host stopped calling processBlock: let the meter fade
     else
-        trace.repaint();
+        trace.repaint (trace.getLocalBounds().reduced (4)); // the glass's edge never changes
     if (currentPage == Page::Vibrato && gotFrames) // its content only changes with new frames
         vibratoDisplay.repaint();
-    if (currentPage == Page::Notes)
+    // A tick without frames is normal with large host buffers: the keyboard keeps its
+    // lit notes for a moment instead of blinking (and repainting) between two blocks.
+    ticksWithoutFrames = gotFrames ? 0 : std::min (ticksWithoutFrames + 1, kLiveNoteHoldTicks);
+    if (currentPage == Page::Notes && (gotFrames || ticksWithoutFrames >= kLiveNoteHoldTicks))
     {
         auto pcOf = [] (float midi) { return midi < 0.0f ? -1 : ((juce::roundToInt (midi) % 12) + 12) % 12; };
         noteKeyboard->setLiveNotes (lastFrame.voiced ? pcOf (dsp::hzToMidi (lastFrame.frequencyHz, lastFrame.referenceA4)) : -1,
@@ -842,6 +837,10 @@ void PluginEditor::timerCallback()
 //==============================================================================
 void PluginEditor::paint (juce::Graphics& g)
 {
+    // The content paints its own opaque background: only what it may leave at the
+    // edges (rounded sizes, a host that forces another shape) is filled here.
+    const auto covered = getLocalArea (&content, content.getLocalBounds()).getIntersection (getLocalBounds()).reduced (2);
+    g.excludeClipRegion (covered);
     g.fillAll (Palette::background);
 }
 
@@ -980,19 +979,40 @@ void PluginEditor::Content::resized()
 
 void PluginEditor::Content::paint (juce::Graphics& g)
 {
-    g.fillAll (Palette::background);
-    const auto accent = owner.lookAndFeel.getAccent();
+    {
+        const juce::Graphics::ScopedSaveState state (g);
+        if (! owner.graphView) // hidden under the glass of the live displays
+            for (const auto& r : { kMeterBounds, kTraceBounds })
+                g.excludeClipRegion (r.reduced (4));
+        constexpr int kGradientEnd = 300;
+        g.setGradientFill (juce::ColourGradient::vertical (Palette::backgroundTop, 0.0f, Palette::background, static_cast<float> (kGradientEnd)));
+        g.fillRect (0, 0, getWidth(), kGradientEnd);
+        g.setColour (Palette::background);
+        g.fillRect (0, kGradientEnd, getWidth(), getHeight() - kGradientEnd);
+    }
 
-    // Header ---------------------------------------------------------------
-    auto header = juce::Rectangle<float> (20.0f, 14.0f, static_cast<float> (kBaseWidth) - 40.0f, 50.0f);
-    g.setColour (accent);
-    g.fillEllipse (header.getX(), header.getCentreY() - 9.0f, 18.0f, 18.0f);
-    g.setColour (Palette::textPrimary);
-    g.setFont (juce::FontOptions (28.0f, juce::Font::bold));
-    g.drawText ("NovaPitch", header.withTrimmedLeft (30.0f), juce::Justification::centredLeft);
+    // The live displays repaint 30 times a second: skip what their clip does not touch.
+    // Header: the mark is what the plugin does, a wavering pitch settling on its note.
+    if (g.clipRegionIntersects ({ 0, 0, kModeSwitch.getX(), 66 }))
+    {
+        g.setColour (owner.lookAndFeel.getAccent());
+        juce::Path mark;
+        mark.startNewSubPath (21.5f, 45.0f);
+        mark.cubicTo (24.5f, 28.0f, 28.0f, 28.0f, 31.0f, 40.0f);
+        mark.cubicTo (33.5f, 50.0f, 35.5f, 47.0f, 37.5f, 40.0f);
+        mark.lineTo (49.0f, 40.0f);
+        g.strokePath (mark, juce::PathStrokeType (3.0f, juce::PathStrokeType::curved, juce::PathStrokeType::rounded));
 
+        juce::GlyphArrangement name;
+        name.addLineOfText (uiFont (30.0f, true), "Nova", 60.0f, 49.0f);
+        g.setColour (Palette::textPrimary);
+        name.draw (g);
+        juce::GlyphArrangement second;
+        second.addLineOfText (uiFont (30.0f), "Pitch", name.getBoundingBox (0, -1, true).getRight() + 0.5f, 49.0f);
+        g.setColour (Palette::textMuted);
+        second.draw (g);
+    }
     // The host (FL Studio first) is shown in the footer: the header holds the presets and A/B.
-
 
     if (owner.graphView)
     {
@@ -1000,23 +1020,28 @@ void PluginEditor::Content::paint (juce::Graphics& g)
         return; // the graphical editor paints itself
     }
 
-    // Panel backgrounds -----------------------------------------------------------
-    for (const auto& r : { kSidePanel.toFloat(), kPagePanel.toFloat() })
+    // Modules: tonality, and the pages with their tab strip -------------------------
+    if (g.clipRegionIntersects (kSidePanel))
+        drawPanel (g, kSidePanel.toFloat());
+    if (! g.clipRegionIntersects (kTabBar.getUnion (kPagePanel)))
     {
-        g.setColour (Palette::panel);
-        g.fillRoundedRectangle (r, 10.0f);
-        g.setColour (Palette::panelOutline);
-        g.drawRoundedRectangle (r.reduced (0.5f), 10.0f, 1.0f);
+        owner.paintFooter (g);
+        return;
     }
+    drawPanel (g, kTabBar.getUnion (kPagePanel).toFloat());
+    g.setColour (juce::Colours::black.withAlpha (0.45f));
+    g.fillRect (kTabBar.getX() + 1, kTabBar.getBottom(), kTabBar.getWidth() - 2, 1);
+    g.setColour (juce::Colours::white.withAlpha (0.05f));
+    g.fillRect (kTabBar.getX() + 1, kTabBar.getBottom() + 1, kTabBar.getWidth() - 2, 1);
 
     // Page captions (pages are transparent containers)
     if (owner.currentPage == Page::Formants)
     {
         auto caption = kPagePanel.toFloat().reduced (16.0f, 16.0f).withWidth (150.0f);
         g.setColour (Palette::textMuted);
-        g.setFont (juce::FontOptions (12.0f, juce::Font::bold));
-        g.drawText (u8 ("FORMANTES"), caption.removeFromTop (18.0f), juce::Justification::centredLeft);
-        g.setFont (juce::FontOptions (11.0f));
+        g.setFont (uiFont (16.0f, true));
+        g.drawText (u8 ("Formantes"), caption.removeFromTop (18.0f), juce::Justification::centredLeft);
+        g.setFont (uiFont (13.0f));
         g.drawFittedText (u8 ("Timbre de la voz, independiente de la afinación"), caption.removeFromTop (44.0f).toNearestInt(),
                           juce::Justification::topLeft, 3, 1.0f);
     }
@@ -1024,18 +1049,18 @@ void PluginEditor::Content::paint (juce::Graphics& g)
     {
         auto area = kPagePanel.toFloat().reduced (16.0f, 14.0f);
         g.setColour (Palette::textMuted);
-        g.setFont (juce::FontOptions (12.0f, juce::Font::bold));
-        g.drawText (u8 ("MIDI"), area.removeFromTop (18.0f).withWidth (260.0f), juce::Justification::centredLeft);
+        g.setFont (uiFont (16.0f, true));
+        g.drawText (u8 ("Entrada y salida MIDI"), area.removeFromTop (18.0f).withWidth (260.0f), juce::Justification::centredLeft);
 
         auto info = kPagePanel.toFloat().reduced (16.0f, 14.0f).withTrimmedLeft (290.0f);
-        g.setFont (juce::FontOptions (11.0f, juce::Font::bold));
-        g.drawText (u8 ("NOTAS MIDI RECIBIDAS"), info.removeFromTop (16.0f), juce::Justification::centredLeft);
+        g.setFont (uiFont (14.0f));
+        g.drawText (u8 ("Notas MIDI recibidas"), info.removeFromTop (16.0f), juce::Justification::centredLeft);
         g.setColour (Palette::textPrimary);
-        g.setFont (juce::FontOptions (16.0f, juce::Font::bold));
+        g.setFont (uiFont (18.0f, true));
         g.drawText (owner.heldNotesText.isEmpty() ? u8 ("—") : owner.heldNotesText, info.removeFromTop (26.0f),
                     juce::Justification::centredLeft);
         g.setColour (Palette::textMuted);
-        g.setFont (juce::FontOptions (11.0f));
+        g.setFont (uiFont (13.0f));
         g.drawFittedText (u8 ("FL Studio: en el plugin, ⚙ → MIDI → Input port = 1. Luego crea un canal "
                               "«MIDI Out» con el mismo puerto y escribe notas o acordes en su Piano roll "
                               "(acordes = armonías en modo MIDI)."),
@@ -1048,9 +1073,9 @@ void PluginEditor::Content::paint (juce::Graphics& g)
         const float x = static_cast<float> (first.getX()) - 8.0f;
         g.setColour (Palette::panelOutline);
         g.drawVerticalLine (juce::roundToInt (x), static_cast<float> (kPagePanel.getY() + 14), static_cast<float> (kPagePanel.getBottom() - 14));
-        g.setColour (Palette::textMuted.withAlpha (0.8f));
-        g.setFont (juce::FontOptions (10.0f, juce::Font::bold));
-        g.drawText (u8 ("VIBRATO ARTIFICIAL"), juce::Rectangle<float> (x + 10.0f, static_cast<float> (kPagePanel.getY() + 8), 200.0f, 12.0f),
+        g.setColour (Palette::textMuted);
+        g.setFont (uiFont (13.0f));
+        g.drawText (u8 ("Vibrato artificial"), juce::Rectangle<float> (x + 10.0f, static_cast<float> (kPagePanel.getY() + 8), 200.0f, 12.0f),
                     juce::Justification::centredLeft);
     }
 
@@ -1060,7 +1085,7 @@ void PluginEditor::Content::paint (juce::Graphics& g)
 void PluginEditor::paintFooter (juce::Graphics& g) const
 {
     // Footer: transient status (key detected, sync) or host diagnostics
-    g.setFont (juce::FontOptions (11.0f));
+    g.setFont (uiFont (13.0f));
     if (statusText.isNotEmpty() && juce::Time::getMillisecondCounter() < statusUntil)
     {
         g.setColour (lookAndFeel.getAccent().brighter (0.2f));

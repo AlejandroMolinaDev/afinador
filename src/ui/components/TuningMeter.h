@@ -7,8 +7,8 @@ namespace novapitch
 
 /** Real-time tuning meter: detected note, frequency and a cents scale
     (-50..+50) with a smoothed needle. Message thread only.
-    Repaints only when something it draws changes (it is called at the UI frame
-    rate, also while the host is stopped). */
+    Repaints only the parts that change (it is called at the UI frame rate, also
+    while the host is stopped). */
 class TuningMeter final : public juce::Component
 {
 public:
@@ -32,6 +32,14 @@ private:
         float confidence = 0.0f;  // 0..1
     };
     Display makeDisplay() const;
+    /** Where each part is drawn: only the parts that change are repainted. */
+    struct Layout
+    {
+        juce::Rectangle<float> caption, note, cents, below, scale, labels, confidenceBar, confidenceLabel;
+        float baseline = 0.0f;
+        float xFor (float cents) const; // on the ruler
+    };
+    Layout getLayout() const;
     void updateDisplay();
 
     juce::Colour accent;

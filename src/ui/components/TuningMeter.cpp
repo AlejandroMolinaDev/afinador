@@ -3,7 +3,9 @@
 #include "dsp/PitchUtils.h"
 #include "ui/LookAndFeel.h"
 
+#include <algorithm>
 #include <cmath>
+#include <utility>
 
 namespace novapitch
 {
@@ -72,9 +74,9 @@ TuningMeter::Display TuningMeter::makeDisplay() const
     {
         const auto targetName = juce::String (dsp::midiNoteName (static_cast<int> (std::lround (targetMidi))));
         d.caption = correcting
-            ? u8 ("OBJETIVO ") + targetName + u8 ("  ·  corrección ")
+            ? u8 ("Objetivo ") + targetName + u8 ("  ·  corrección ")
                   + (correctionCents >= 0.0f ? "+" : u8 ("−")) + juce::String (std::abs (correctionCents), 1) + u8 (" ¢")
-            : u8 ("OBJETIVO ") + targetName + u8 ("  ·  nota ignorada");
+            : u8 ("Objetivo ") + targetName + u8 ("  ·  nota ignorada");
     }
 
     d.note = voiced ? juce::String (dsp::midiNoteName (noteNumber)) : u8 ("—");
@@ -100,98 +102,146 @@ void TuningMeter::updateDisplay()
                          || std::abs (next.confidence - display.confidence) > 1.0e-4f;
     if (! changed)
         return; // nothing on screen would change (e.g. host stopped, needle settled)
-    display = std::move (next);
-    repaint();
+    const auto old = std::exchange (display, std::move (next));
+    const auto& d = display;
+    const auto l = getLayout();
+    auto dirty = [this] (juce::Rectangle<float> r) { repaint (r.getSmallestIntegerContainer().expanded (2)); };
+
+    const bool state = d.voiced != old.voiced || d.active != old.active || d.inTune != old.inTune;
+    if (d.caption != old.caption || d.correcting != old.correcting)
+        dirty (l.caption);
+    if (state || d.note != old.note)
+        dirty (l.note);
+    if (state || d.cents != old.cents)
+        dirty (l.cents);
+    if (state || d.hz != old.hz || d.status != old.status)
+        dirty (l.below);
+    if (state)
+        dirty (l.scale);
+    else if (d.voiced) // the needle and the bar between it and the centre
+    {
+        const float a = l.xFor (old.needleCents), b = l.xFor (d.needleCents), zero = l.xFor (0.0f);
+        dirty (l.scale.withLeft (std::min ({ a, b, zero }) - 2.0f).withRight (std::max ({ a, b, zero }) + 2.0f));
+    }
+    if (! juce::exactlyEqual (d.confidence, old.confidence)) // any step: small ones would add up
+        dirty (l.confidenceBar);
+}
+
+TuningMeter::Layout TuningMeter::getLayout() const
+{
+    Layout l;
+    auto area = getLocalBounds().toFloat().reduced (20.0f, 14.0f);
+    l.caption = area.removeFromTop (18.0f);
+    auto top = area.removeFromTop (106.0f);
+    l.baseline = top.getY() + 74.0f;
+    l.below = top.removeFromBottom (24.0f);
+    l.note = top.removeFromLeft (top.getWidth() * 0.5f).withTrimmedLeft (-4.0f);
+    l.cents = top;
+    area.removeFromTop (6.0f);
+    l.scale = area.removeFromTop (24.0f);
+    l.labels = area.removeFromTop (18.0f);
+    l.confidenceBar = area.removeFromTop (16.0f);
+    l.confidenceLabel = l.confidenceBar.removeFromLeft (70.0f);
+    l.confidenceBar = l.confidenceBar.withSizeKeepingCentre (l.confidenceBar.getWidth(), 3.0f);
+    return l;
+}
+
+float TuningMeter::Layout::xFor (float c) const
+{
+    return juce::jmap (juce::jlimit (-50.0f, 50.0f, c), -50.0f, 50.0f, scale.getX(), scale.getRight());
 }
 
 void TuningMeter::paint (juce::Graphics& g)
 {
     ++paints;
     const auto& d = display;
-    auto area = getLocalBounds().toFloat();
-    g.setColour (Palette::panel);
-    g.fillRoundedRectangle (area, 10.0f);
-    g.setColour (Palette::panelOutline);
-    g.drawRoundedRectangle (area.reduced (0.5f), 10.0f, 1.0f);
+    const auto l = getLayout();
+    auto touched = [&g] (juce::Rectangle<float> r) { return g.clipRegionIntersects (r.getSmallestIntegerContainer()); };
+    drawGlass (g, getLocalBounds().toFloat());
 
-    area = area.reduced (18.0f, 14.0f);
     const auto valueColour = ! d.voiced ? Palette::textMuted : (d.inTune ? Palette::ok : Palette::textPrimary);
 
     // Caption + target -------------------------------------------------------
-    auto caption = area.removeFromTop (16.0f);
-    g.setFont (juce::FontOptions (12.0f, juce::Font::bold));
+    g.setFont (uiFont (14.0f));
     g.setColour (Palette::textMuted);
-    g.drawText (u8 ("NOTA DETECTADA"), caption, juce::Justification::centredLeft);
+    g.drawText (u8 ("Nota detectada"), l.caption, juce::Justification::centredLeft);
 
     if (d.caption.isNotEmpty())
     {
         g.setColour (d.correcting ? accent : Palette::textMuted);
-        g.drawText (d.caption, caption, juce::Justification::centredRight);
+        g.setFont (uiFigures (14.0f, true));
+        g.drawText (d.caption, l.caption, juce::Justification::centredRight);
     }
 
     // Note + Hz + cents -----------------------------------------------------
-    auto top = area.removeFromTop (area.getHeight() * 0.62f);
-    auto noteArea = top.removeFromLeft (top.getWidth() * 0.5f);
-
-    g.setColour (d.voiced ? (d.active ? Palette::textPrimary : Palette::textMuted) : Palette::textMuted);
-    g.setFont (juce::FontOptions (64.0f, juce::Font::bold));
-    g.drawText (d.note, noteArea.removeFromTop (noteArea.getHeight() * 0.75f), juce::Justification::centredLeft);
-
-    g.setFont (juce::FontOptions (15.0f));
-    g.setColour (Palette::textMuted);
-    g.drawText (d.hz, noteArea, juce::Justification::centredLeft);
-
-    g.setFont (juce::FontOptions (40.0f, juce::Font::bold));
-    g.setColour (valueColour);
-    g.drawText (d.cents, top.removeFromTop (top.getHeight() * 0.75f), juce::Justification::centredRight);
-
-    g.setFont (juce::FontOptions (13.0f));
-    g.setColour (d.inTune ? Palette::ok : Palette::textMuted);
-    g.drawText (d.status, top, juce::Justification::centredRight);
-
-    // Cents scale -----------------------------------------------------------
-    area.removeFromTop (8.0f);
-    auto scale = area.removeFromTop (34.0f);
-    const float x0 = scale.getX(), x1 = scale.getRight();
-    auto xFor = [&] (float cents) { return juce::jmap (juce::jlimit (-50.0f, 50.0f, cents), -50.0f, 50.0f, x0, x1); };
-    const float midY = scale.getCentreY();
-
-    g.setColour (Palette::grid);
-    g.fillRoundedRectangle (scale.withHeight (6.0f).withCentre ({ scale.getCentreX(), midY }), 3.0f);
-
-    const auto zone = juce::Rectangle<float> (xFor (-kInTuneCents), midY - 3.0f, xFor (kInTuneCents) - xFor (-kInTuneCents), 6.0f);
-    g.setColour (Palette::ok.withAlpha (0.55f));
-    g.fillRoundedRectangle (zone, 3.0f);
-
-    g.setFont (juce::FontOptions (11.0f));
-    for (const float c : { -50.0f, -25.0f, 0.0f, 25.0f, 50.0f })
+    if (touched (l.note))
     {
-        const float x = xFor (c);
-        g.setColour (Palette::textMuted.withAlpha (0.6f));
-        g.drawLine (x, midY + 6.0f, x, midY + 10.0f, 1.0f);
-        const auto label = c > 0 ? "+" + juce::String (static_cast<int> (c)) : juce::String (static_cast<int> (c)).replace ("-", u8 ("−"));
-        g.drawText (label, juce::Rectangle<float> (x - 20.0f, midY + 10.0f, 40.0f, 14.0f), juce::Justification::centred);
+        // Letter large, octave small on the same baseline.
+        const auto letter = d.voiced ? d.note.retainCharacters ("ABCDEFG#") : d.note;
+        const auto octave = d.voiced ? d.note.fromFirstOccurrenceOf (letter, false, false) : juce::String();
+        juce::GlyphArrangement glyphs;
+        glyphs.addLineOfText (d.voiced ? uiFont (94.0f, true) : uiFont (50.0f), letter, l.note.getX(), l.baseline);
+        if (octave.isNotEmpty())
+            glyphs.addLineOfText (uiFont (42.0f), octave, glyphs.getBoundingBox (0, -1, true).getRight() + 3.0f, l.baseline);
+        g.setColour (d.active ? Palette::textPrimary : Palette::textMuted);
+        glyphs.draw (g);
+    }
+    if (touched (l.cents))
+    {
+        juce::GlyphArrangement glyphs;
+        glyphs.addJustifiedText (uiFigures (50.0f), d.cents, l.cents.getX(), l.baseline, l.cents.getWidth(), juce::Justification::right);
+        g.setColour (valueColour);
+        glyphs.draw (g);
+    }
+    g.setFont (uiFigures (16.0f));
+    g.setColour (Palette::textMuted);
+    g.drawText (d.hz, l.below, juce::Justification::centredLeft);
+    g.setColour (d.inTune ? Palette::ok : Palette::textMuted);
+    g.drawText (d.status, l.below, juce::Justification::centredRight);
+
+    // Cents ruler: a mark every 5 cents ---------------------------------------
+    const auto& scale = l.scale;
+    const float x0 = scale.getX(), x1 = scale.getRight(), bottom = scale.getBottom();
+
+    g.setColour (Palette::ok.withAlpha (d.inTune ? 0.30f : 0.16f));
+    g.fillRect (juce::Rectangle<float>::leftTopRightBottom (l.xFor (-kInTuneCents), scale.getY() + 4.0f, l.xFor (kInTuneCents), bottom));
+    g.setFont (uiFigures (12.0f));
+    for (int c = -50; c <= 50; c += 5)
+    {
+        const float x = l.xFor (static_cast<float> (c));
+        const bool major = c % 25 == 0;
+        g.setColour (Palette::textMuted.withAlpha (major ? 0.8f : 0.35f));
+        const float h = major ? 12.0f : 7.0f;
+        g.fillRect (static_cast<float> (juce::roundToInt (x)) - (c == 50 ? 1.0f : 0.0f), bottom - h, 1.0f, h);
+        if (major)
+        {
+            const auto label = (c > 0 ? "+" : (c < 0 ? u8 ("−") : juce::String())) + juce::String (std::abs (c));
+            const auto box = juce::Rectangle<float> (40.0f, 14.0f).withCentre ({ x, l.labels.getCentreY() });
+            g.setColour (Palette::textMuted.withAlpha (0.8f));
+            // The end labels line up with the ends of the ruler.
+            g.drawText (label, c == -50 ? box.withX (x0) : (c == 50 ? box.withRightX (x1) : box),
+                        c == -50 ? juce::Justification::centredLeft : (c == 50 ? juce::Justification::centredRight : juce::Justification::centred));
+        }
     }
 
     if (d.voiced)
     {
-        const float x = xFor (d.needleCents);
-        const auto needleColour = d.inTune ? Palette::ok : accent;
-        g.setColour (needleColour.withAlpha (d.active ? 1.0f : 0.4f));
-        g.fillRoundedRectangle (juce::Rectangle<float> (4.0f, 22.0f).withCentre ({ x, midY }), 2.0f);
+        const float x = l.xFor (d.needleCents), zero = l.xFor (0.0f);
+        const auto needleColour = (d.inTune ? Palette::ok : accent).withMultipliedAlpha (d.active ? 1.0f : 0.4f);
+        g.setColour (needleColour.withMultipliedAlpha (0.35f)); // distance to the note
+        g.fillRect (juce::Rectangle<float>::leftTopRightBottom (juce::jmin (x, zero), bottom - 4.0f, juce::jmax (x, zero), bottom));
+        g.setColour (needleColour);
+        g.fillRoundedRectangle (juce::Rectangle<float>::leftTopRightBottom (x - 1.5f, scale.getY(), x + 1.5f, bottom + 1.0f), 1.5f);
     }
 
     // Confidence ------------------------------------------------------------
-    area.removeFromTop (14.0f); // room for the scale labels
-    auto confRow = area.removeFromTop (14.0f);
-    g.setFont (juce::FontOptions (11.0f));
+    g.setFont (uiFont (13.0f));
     g.setColour (Palette::textMuted);
-    g.drawText (u8 ("Confianza"), confRow.removeFromLeft (70.0f), juce::Justification::centredLeft);
-    auto bar = confRow.withSizeKeepingCentre (confRow.getWidth(), 4.0f);
+    g.drawText (u8 ("Confianza"), l.confidenceLabel, juce::Justification::centredLeft);
     g.setColour (Palette::grid);
-    g.fillRoundedRectangle (bar, 2.0f);
-    g.setColour (Palette::textMuted.withAlpha (0.9f));
-    g.fillRoundedRectangle (bar.withWidth (bar.getWidth() * d.confidence), 2.0f);
+    g.fillRect (l.confidenceBar);
+    g.setColour (Palette::textMuted);
+    g.fillRect (l.confidenceBar.withWidth (l.confidenceBar.getWidth() * d.confidence));
 }
 
 } // namespace novapitch

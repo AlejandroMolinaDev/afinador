@@ -1,6 +1,7 @@
 // NovaPitchSnapshot — renders the editor to PNG after feeding the processor a
 // synthetic sung phrase, so the UI can be reviewed without opening a DAW
-// (CI uploads the images as artefacts).
+// (CI uploads the images as artefacts). It also prints what repainting each live
+// display costs, as the editor's 30 Hz timer does it.
 //
 // Usage: NovaPitchSnapshot <output-dir>
 
@@ -10,6 +11,7 @@
 #include "plugin/PluginProcessor.h"
 #include "signals/SignalGenerators.h"
 
+#include <algorithm>
 #include <functional>
 #include <iostream>
 
@@ -64,6 +66,41 @@ bool writePng (const juce::Image& image, const juce::File& file)
     juce::PNGImageFormat png;
     return out.openedOk() && png.writeImageToStream (image, out);
 }
+
+/** Collects what the editor asks to repaint, so it can be painted and timed
+    exactly as a window would. */
+struct RepaintRecorder final : juce::CachedComponentImage
+{
+    explicit RepaintRecorder (juce::Component& c) : owner (c) {}
+    void paint (juce::Graphics& g) override { owner.paintEntireComponent (g, false); }
+    bool invalidateAll() override { dirty = owner.getLocalBounds(); return false; }
+    bool invalidate (const juce::Rectangle<int>& area) override { dirty.add (area); return false; }
+    void releaseResources() override {}
+
+    /** Paints the collected region; returns the time in ms. */
+    double paintDirty (float scale)
+    {
+        juce::Image& image = scale > 1.5f ? large : small;
+        if (! image.isValid())
+            image = juce::Image (juce::Image::ARGB, juce::roundToInt (static_cast<float> (owner.getWidth()) * scale),
+                                 juce::roundToInt (static_cast<float> (owner.getHeight()) * scale), true, juce::SoftwareImageType());
+        juce::RectangleList<int> region;
+        for (const auto& r : dirty)
+            region.add ((r.toFloat() * scale).getSmallestIntegerContainer());
+        const auto t0 = juce::Time::getMillisecondCounterHiRes();
+        {
+            juce::Graphics g (image);
+            g.reduceClipRegion (region);
+            g.addTransform (juce::AffineTransform::scale (scale));
+            owner.paintEntireComponent (g, false);
+        }
+        return juce::Time::getMillisecondCounterHiRes() - t0;
+    }
+
+    juce::Component& owner;
+    juce::RectangleList<int> dirty;
+    juce::Image small, large;
+};
 } // namespace
 
 int main (int argc, char* argv[])
@@ -93,6 +130,7 @@ int main (int argc, char* argv[])
     const size_t tail = sig.size() - static_cast<size_t> (sr * 0.5);
     processUntil (pos, tail);
     std::unique_ptr<juce::AudioProcessorEditor> editor (proc.createEditor());
+    editor->setVisible (true); // repaint requests only travel through visible components
 
     // ...and the last 0.5 s in real time while the UI timer runs, like a live input.
     while (pos + 256 <= sig.size())
@@ -111,6 +149,41 @@ int main (int argc, char* argv[])
         std::cout << (written ? "wrote " : "FAILED ") << file.getFullPathName() << std::endl;
         ok = ok && written;
     }
+    auto feed = [&] (const std::vector<float>& audio, int blocksPerTick, const std::function<void()>& tick) {
+        for (size_t p = 0; p + 256 <= audio.size(); p += 256)
+        {
+            buffer.copyFrom (0, 0, audio.data() + p, 256);
+            buffer.copyFrom (1, 0, audio.data() + p, 256);
+            proc.processBlock (buffer, midi);
+            if (static_cast<int> (p / 256) % blocksPerTick == 0)
+                tick();
+        }
+    };
+
+    // What painting the interface costs while somebody sings: each UI frame, only
+    // what the editor asked to repaint, with JUCE's software renderer (comparable
+    // between runs on one machine).
+    auto printPaintCost = [&] (const juce::String& view) {
+        auto* recorder = new RepaintRecorder (*editor);
+        editor->setCachedComponentImage (recorder); // owned by the editor
+        std::vector<double> ms[2];
+        feed (novapitch::signals::vibratoSine (261.63, 5.3, 40.0, sr, 3.0, 0.4f), 6, [&] {
+            recorder->dirty.clear();
+            juce::MessageManager::getInstance()->runDispatchLoopUntil (34);
+            for (int k = 0; k < 2; ++k)
+                ms[k].push_back (recorder->paintDirty (k == 0 ? 1.0f : 2.0f));
+        });
+        editor->setCachedComponentImage (nullptr);
+        std::cout << "paint per frame, " << view.paddedRight (' ', 12);
+        for (int k = 0; k < 2; ++k)
+        {
+            std::sort (ms[k].begin(), ms[k].end());
+            std::cout << "  " << (k + 1) * 100 << " %: " << juce::String (ms[k][ms[k].size() / 2], 3) << " ms";
+        }
+        std::cout << std::endl;
+    };
+    printPaintCost ("correccion");
+
     // One image per tab (found by its text in the component tree), at 100 %.
     std::function<juce::Button* (juce::Component&, const juce::String&)> findButton =
         [&] (juce::Component& c, const juce::String& text) -> juce::Button* {
@@ -137,14 +210,9 @@ int main (int argc, char* argv[])
             // Keep audio flowing so the displays are live: a sustained note with a
             // natural vibrato (5.3 Hz, ±40 c) for the vibrato view.
             const auto held = novapitch::signals::vibratoSine (261.63 * std::exp2 (-18.0 / 1200.0), 5.3, 40.0, sr, 1.5, 0.4f);
-            for (size_t p = 0; p + 256 <= held.size(); p += 256)
-            {
-                buffer.copyFrom (0, 0, held.data() + p, 256);
-                buffer.copyFrom (1, 0, held.data() + p, 256);
-                proc.processBlock (buffer, midi);
-                if ((p / 256) % 6 == 0)
-                    juce::MessageManager::getInstance()->runDispatchLoopUntil (30);
-            }
+            feed (held, 6, [] { juce::MessageManager::getInstance()->runDispatchLoopUntil (30); });
+            if (juce::String (slug) == "notas" || juce::String (slug) == "vibrato")
+                printPaintCost (slug);
             const auto file = outDir.getChildFile ("editor-tab-" + juce::String (slug) + ".png");
             const bool written = writePng (editor->createComponentSnapshot (editor->getLocalBounds(), true, 1.0f), file);
             std::cout << (written ? "wrote " : "FAILED ") << file.getFullPathName() << std::endl;
@@ -167,6 +235,7 @@ int main (int argc, char* argv[])
         auto& state = proc.getValueTreeState();
         if (auto* scale = state.getParameter ("scale"))
             scale->setValueNotifyingHost (scale->convertTo0to1 (0.0f)); // C major
+        std::function<void()> onTick;
         auto playFrom = [&] (size_t from, size_t to) {
             for (size_t p = from; p + 256 <= to; p += 256)
             {
@@ -175,7 +244,11 @@ int main (int argc, char* argv[])
                 buffer.copyFrom (1, 0, sig.data() + p, 256);
                 proc.processBlock (buffer, midi);
                 if ((p / 256) % 6 == 0)
+                {
                     juce::MessageManager::getInstance()->runDispatchLoopUntil (20);
+                    if (onTick)
+                        onTick();
+                }
             }
         };
         const auto captureRoot = juce::File::getSpecialLocation (juce::File::tempDirectory).getChildFile ("NovaPitchCaptures-tool");
@@ -216,6 +289,26 @@ int main (int argc, char* argv[])
             timeTool->triggerClick();
 
         playFrom (0, static_cast<size_t> (sr * 2.2));
+        {
+            auto* recorder = new RepaintRecorder (*editor); // the same, with the playhead moving
+            editor->setCachedComponentImage (recorder);
+            std::vector<double> ms[2];
+            onTick = [&] {
+                for (int k = 0; k < 2; ++k)
+                    ms[k].push_back (recorder->paintDirty (k == 0 ? 1.0f : 2.0f));
+                recorder->dirty.clear();
+            };
+            playFrom (0, static_cast<size_t> (sr * 2.2));
+            onTick = nullptr;
+            editor->setCachedComponentImage (nullptr);
+            std::cout << "paint per frame, grafico     ";
+            for (int k = 0; k < 2; ++k)
+            {
+                std::sort (ms[k].begin(), ms[k].end());
+                std::cout << "  " << (k + 1) * 100 << " %: " << juce::String (ms[k][ms[k].size() / 2], 3) << " ms";
+            }
+            std::cout << std::endl;
+        }
         head.samples = static_cast<int64_t> (sr * 2.2);
         juce::MessageManager::getInstance()->runDispatchLoopUntil (100);
         for (const float scale : { 1.0f, 2.0f })

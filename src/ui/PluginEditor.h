@@ -153,6 +153,8 @@ private:
 
     std::array<PitchFrame, 512> frameScratch {};
     PitchFrame lastFrame;
+    static constexpr int kLiveNoteHoldTicks = 6; // 0.2 s: longer than any usual host buffer
+    int ticksWithoutFrames = kLiveNoteHoldTicks;
 
     friend struct UiTestAccess;
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR (PluginEditor)

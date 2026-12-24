@@ -48,7 +48,7 @@ public:
         setComponentID (paramId); // lets tests find the control of each parameter
         label.setText (caption, juce::dontSendNotification);
         label.setJustificationType (juce::Justification::centred);
-        label.setFont (juce::FontOptions (12.0f, juce::Font::bold));
+        label.setFont (uiFont (14.0f));
         label.setColour (juce::Label::textColourId, Palette::textMuted);
         label.setMinimumHorizontalScale (0.7f);
         label.setBorderSize ({ 1, 1, 1, 1 }); // captions use the knob's full width
@@ -56,7 +56,7 @@ public:
 
         // Mapped MIDI CC, shown in the knob's top-right corner (captions stay readable).
         ccBadge.setComponentID ("ccBadge");
-        ccBadge.setFont (juce::FontOptions (10.0f, juce::Font::bold));
+        ccBadge.setFont (uiFont (11.0f, true));
         ccBadge.setJustificationType (juce::Justification::centredRight);
         ccBadge.setBorderSize ({ 0, 0, 0, 1 });
         ccBadge.setInterceptsMouseClicks (false, false);
@@ -128,8 +128,9 @@ public:
     {
         setComponentID (paramId);
         label.setText (caption, juce::dontSendNotification);
-        label.setFont (juce::FontOptions (12.0f, juce::Font::bold));
+        label.setFont (uiFont (14.0f));
         label.setColour (juce::Label::textColourId, Palette::textMuted);
+        label.setBorderSize ({ 1, 1, 1, 5 }); // in line with the box below
         addAndMakeVisible (label);
 
         if (auto* choice = dynamic_cast<juce::AudioParameterChoice*> (state.getParameter (paramId)))

@@ -17,6 +17,7 @@
 #include <juce_audio_processors/juce_audio_processors.h>
 #include <juce_gui_basics/juce_gui_basics.h>
 
+#include "ui/LookAndFeel.h"
 #include "ui/components/NoteKeyboard.h"
 
 #include <functional>
@@ -136,7 +137,7 @@ inline void checkTexts (LayoutReport& report, juce::Component& c)
     else if (auto* toggle = dynamic_cast<juce::ToggleButton*> (&c))
     {
         // NovaLookAndFeel::drawToggleButton: 34 px switch at x = 1..35, caption from x = 45, no squashing.
-        checkText (report, c, toggle->getButtonText(), juce::Font (juce::FontOptions (13.0f)),
+        checkText (report, c, toggle->getButtonText(), NovaLookAndFeel::getToggleFont(),
                    static_cast<float> (toggle->getWidth() - 45), 1.0f, "switch caption");
     }
     else if (auto* label = dynamic_cast<juce::Label*> (&c))

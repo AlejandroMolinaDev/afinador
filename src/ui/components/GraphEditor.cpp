@@ -68,9 +68,7 @@ juce::String formatTime (double seconds, double step)
 
 void styleButton (juce::TextButton& b)
 {
-    b.setColour (juce::TextButton::buttonColourId, Palette::panelRaised);
     b.setColour (juce::TextButton::textColourOffId, Palette::textPrimary.withAlpha (0.85f));
-    b.setColour (juce::TextButton::textColourOnId, Palette::background);
 }
 } // namespace
 
@@ -254,8 +252,8 @@ public:
     {
         const auto area = getLocalBounds().toFloat();
         const auto accent = owner.accent;
-        g.setColour (Palette::panel);
-        g.fillRoundedRectangle (area, 8.0f);
+        g.setColour (Palette::glassLane);
+        g.fillRoundedRectangle (area, 4.0f);
 
         const auto pl = plot();
         const int lowest = static_cast<int> (std::floor (pOf (pl.getBottom())));
@@ -266,26 +264,26 @@ public:
         {
             juce::Graphics::ScopedSaveState save (g);
             g.reduceClipRegion (area.toNearestInt());
-            g.setFont (juce::FontOptions (std::clamp (rowHeight * 0.75f, 8.0f, 11.0f)));
+            g.setFont (uiFont (std::clamp (rowHeight * 0.85f, 9.0f, 13.0f)));
             for (int n = lowest; n <= highest; ++n)
             {
                 const float y0 = yOf (static_cast<float> (n) + 0.5f), y1 = yOf (static_cast<float> (n) - 0.5f);
                 const auto lane = juce::Rectangle<float> (pl.getX(), y0, pl.getWidth(), y1 - y0);
                 if (isBlackKey (n))
                 {
-                    g.setColour (Palette::background.withAlpha (0.45f));
+                    g.setColour (Palette::glass);
                     g.fillRect (lane);
                 }
                 const bool isC = ((n % 12) + 12) % 12 == 0;
-                g.setColour (isC ? Palette::panelOutline : Palette::grid.withAlpha (0.6f));
+                g.setColour (isC ? Palette::panelOutline : Palette::grid);
                 g.drawHorizontalLine (juce::roundToInt (y1), pl.getX(), pl.getRight());
 
                 const auto key = juce::Rectangle<float> (area.getX() + 2.0f, y0, kKeysWidth - 4.0f, y1 - y0).reduced (0.0f, 0.5f);
-                g.setColour (isBlackKey (n) ? Palette::background : Palette::panelRaised.brighter (0.15f));
+                g.setColour (isBlackKey (n) ? Palette::background : Palette::ivory.darker (0.18f));
                 g.fillRect (key);
                 if (isC || rowHeight >= 13.0f)
                 {
-                    g.setColour (isBlackKey (n) ? Palette::textMuted : Palette::textPrimary.withAlpha (isC ? 0.95f : 0.6f));
+                    g.setColour (isBlackKey (n) ? Palette::textMuted : Palette::background.withAlpha (isC ? 1.0f : 0.7f));
                     g.drawText (juce::String (dsp::midiNoteName (n)), key.reduced (3.0f, 0.0f), juce::Justification::centredLeft, false);
                 }
             }
@@ -303,7 +301,7 @@ public:
                 step = s;
                 break;
             }
-        g.setFont (juce::FontOptions (10.0f));
+        g.setFont (uiFont (12.0f));
         for (double t = std::floor (viewStart / step) * step; t <= viewStart + viewLength; t += step)
         {
             const float x = xOf (t);
@@ -444,7 +442,7 @@ public:
                 if (r.getWidth() > 30.0f && r.getHeight() >= 9.0f)
                 {
                     g.setColour (Palette::textPrimary);
-                    g.setFont (juce::FontOptions (std::min (11.0f, r.getHeight() - 1.0f), juce::Font::bold));
+                    g.setFont (uiFont (std::min (13.0f, r.getHeight()), true));
                     g.drawText (juce::String (dsp::midiNoteName (static_cast<int> (std::lround (getF (o, GraphIds::pitch))))),
                                 r.reduced (4.0f, 0.0f), juce::Justification::centredLeft, false);
                 }
@@ -544,10 +542,10 @@ public:
         if (captured.empty() && pending.empty() && model.getObjects().getNumChildren() == 0)
         {
             g.setColour (Palette::textMuted);
-            g.setFont (juce::FontOptions (14.0f, juce::Font::bold));
+            g.setFont (uiFont (18.0f, true));
             auto box = pl.withSizeKeepingCentre (520.0f, 90.0f);
             g.drawText (u8 ("Sin captura todavía"), box.removeFromTop (24.0f), juce::Justification::centred);
-            g.setFont (juce::FontOptions (12.0f));
+            g.setFont (uiFont (14.0f));
             g.drawFittedText (u8 ("1. Pulsa «Capturar» y reproduce la pista en FL Studio.\n"
                                   "2. «Importar desde automático» crea las notas en la tonalidad actual.\n"
                                   "3. Edita: arrastra notas, dibuja líneas o curvas. Fuera de los objetos pasa la voz original."),
@@ -1171,8 +1169,6 @@ GraphEditor::GraphEditor (NovaPitchProcessor& p)
         s.textFromValueFunction = std::move (text);
         s.updateText();
         s.setTooltip (u8 (tip));
-        s.setColour (juce::Slider::trackColourId, Palette::panelOutline);
-        s.setColour (juce::Slider::backgroundColourId, Palette::background);
         s.setColour (juce::Slider::textBoxOutlineColourId, juce::Colours::transparentBlack);
         s.onDragStart = [this] { model.beginEdit (u8 ("Ajuste de nota")); };
         s.onValueChange = [this, &s, property] {
@@ -1548,21 +1544,18 @@ void GraphEditor::paint (juce::Graphics& g)
     auto info = juce::Rectangle<float> (static_cast<float> (fitButton.getRight() + 10), 32.0f,
                                         static_cast<float> (getWidth() - fitButton.getRight() - 12), 28.0f);
     g.setColour (processor.isGraphCapturing() ? kCaptureRed.brighter (0.3f) : Palette::textMuted);
-    g.setFont (juce::FontOptions (11.0f));
+    g.setFont (uiFont (13.0f));
     g.drawFittedText (infoText, info.toNearestInt(), juce::Justification::centredRight, 2, 0.9f);
 
     // Inspector panel
     const auto panel = juce::Rectangle<float> (0.0f, static_cast<float> (getHeight() - 44), static_cast<float> (getWidth()), 44.0f);
-    g.setColour (Palette::panel);
-    g.fillRoundedRectangle (panel, 8.0f);
-    g.setColour (Palette::panelOutline);
-    g.drawRoundedRectangle (panel.reduced (0.5f), 8.0f, 1.0f);
+    drawPanel (g, panel);
 
-    g.setFont (juce::FontOptions (10.0f, juce::Font::bold));
+    g.setFont (uiFont (13.0f));
     g.setColour (Palette::textMuted);
-    g.drawFittedText (u8 ("NOTAS\nSELECCIONADAS"), panel.withWidth (118.0f).reduced (12.0f, 6.0f).toNearestInt(),
+    g.drawFittedText (u8 ("Notas\nseleccionadas"), panel.withWidth (118.0f).reduced (12.0f, 6.0f).toNearestInt(),
                       juce::Justification::centredLeft, 2, 1.0f);
-    g.setFont (juce::FontOptions (11.0f));
+    g.setFont (uiFont (13.0f));
     const char* labels[] = { "Velocidad", "Vibrato", "Formante" };
     juce::Slider* sliders[] = { &retuneSlider, &vibratoSlider, &formantSlider };
     for (int i = 0; i < 3; ++i)

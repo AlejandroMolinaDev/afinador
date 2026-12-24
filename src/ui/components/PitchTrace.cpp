@@ -39,10 +39,7 @@ void PitchTrace::pushFrame (double t, float midi, float outputMidi)
 void PitchTrace::paint (juce::Graphics& g)
 {
     auto area = getLocalBounds().toFloat();
-    g.setColour (Palette::panel);
-    g.fillRoundedRectangle (area, 10.0f);
-    g.setColour (Palette::panelOutline);
-    g.drawRoundedRectangle (area.reduced (0.5f), 10.0f, 1.0f);
+    drawGlass (g, area);
 
     auto plot = area.reduced (10.0f, 8.0f);
     plot.removeFromLeft (30.0f); // note labels
@@ -55,12 +52,12 @@ void PitchTrace::paint (juce::Graphics& g)
     };
 
     // Semitone grid
-    g.setFont (juce::FontOptions (10.0f));
+    g.setFont (uiFont (12.0f));
     for (int n = static_cast<int> (std::ceil (lowMidi)); n <= static_cast<int> (std::floor (highMidi)); ++n)
     {
         const float y = yFor (static_cast<float> (n));
         const bool isC = ((n % 12) + 12) % 12 == 0;
-        g.setColour (isC ? Palette::panelOutline.brighter (0.2f) : Palette::grid);
+        g.setColour (isC ? Palette::panelOutline.brighter (0.2f) : Palette::grid.withAlpha (0.65f));
         g.drawHorizontalLine (juce::roundToInt (y), plot.getX(), plot.getRight());
         if (isC)
         {
@@ -119,13 +116,21 @@ void PitchTrace::paint (juce::Graphics& g)
     g.strokePath (buildPath (true), juce::PathStrokeType (2.2f, juce::PathStrokeType::curved, juce::PathStrokeType::rounded));
     g.restoreState();
 
-    // Legend
-    g.setFont (juce::FontOptions (10.0f));
-    auto legend = area.reduced (12.0f, 6.0f).removeFromTop (12.0f);
-    g.setColour (accent);
-    g.drawText (juce::String::fromUTF8 ("corregida"), legend.removeFromRight (64.0f), juce::Justification::centredRight);
-    g.setColour (Palette::textMuted);
-    g.drawText (juce::String::fromUTF8 ("entrada"), legend.removeFromRight (56.0f), juce::Justification::centredRight);
+    // Legend: over the plot, on a patch of glass so the curves do not cross it
+    g.setFont (uiFont (12.0f));
+    auto legend = juce::Rectangle<float> (area.getRight() - 142.0f, area.getY() + 4.0f, 134.0f, 16.0f);
+    g.setColour (Palette::glass.withAlpha (0.85f));
+    g.fillRect (legend);
+    auto entry = [&] (const char* text, juce::Colour colour, float width) {
+        auto cell = legend.removeFromLeft (width);
+        g.setColour (colour);
+        g.fillRect (cell.removeFromLeft (12.0f).withSizeKeepingCentre (12.0f, 2.0f));
+        g.setColour (Palette::textMuted);
+        g.drawText (juce::String::fromUTF8 (text), cell.withTrimmedLeft (5.0f), juce::Justification::centredLeft);
+    };
+    legend.removeFromLeft (4.0f);
+    entry ("entrada", Palette::textMuted, 62.0f);
+    entry ("corregida", accent, 68.0f);
 }
 
 } // namespace novapitch

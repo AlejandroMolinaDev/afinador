@@ -145,6 +145,13 @@ if(NOVAPITCH_USE_PFFFT AND NOT APPLE)
     target_link_libraries(NovaPitchDsp INTERFACE pffft)
 endif()
 
+# Interface typeface (Barlow, SIL OFL 1.1), embedded so the UI looks and measures
+# the same on every platform.
+juce_add_binary_data(NovaPitchAssets
+    HEADER_NAME NovaPitchAssets.h
+    NAMESPACE   novapitch::assets
+    SOURCES     resources/fonts/Barlow-Medium.ttf resources/fonts/Barlow-SemiBold.ttf)
+
 # All plugin code lives in an INTERFACE library so the unit tests compile exactly
 # the same sources as the plugin (without the plugin-format wrappers).
 add_library(NovaPitchCore INTERFACE)
@@ -205,6 +212,7 @@ target_compile_definitions(NovaPitchCore
 target_link_libraries(NovaPitchCore
     INTERFACE
         NovaPitchDsp
+        NovaPitchAssets
         juce::juce_audio_utils
 )
 

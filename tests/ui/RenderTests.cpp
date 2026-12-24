@@ -8,7 +8,9 @@
 // the extent of the whole path.
 
 #include "UiHarness.h"
+#include "dsp/PitchUtils.h"
 #include "plugin/graph/GraphModel.h"
+#include "signals/SignalGenerators.h"
 #include "ui/components/PitchTrace.h"
 
 #include <cmath>
@@ -49,7 +51,77 @@ Difference compare (const juce::Image& a, const juce::Image& b, juce::Rectangle<
         }
     return d;
 }
+
+/** A window's back buffer: only what the editor asks to repaint is painted on it. */
+struct BackBuffer final : juce::CachedComponentImage
+{
+    BackBuffer (juce::Component& c, float s) : owner (c), scale (s), image (render (c, s)) {}
+    void paint (juce::Graphics& g) override { owner.paintEntireComponent (g, false); }
+    bool invalidateAll() override { dirty = owner.getLocalBounds(); return true; }
+    bool invalidate (const juce::Rectangle<int>& area) override { dirty.add (area); return true; }
+    void releaseResources() override {}
+
+    void flush()
+    {
+        juce::RectangleList<int> region;
+        for (const auto& r : dirty)
+            region.add ((r.toFloat() * scale).getSmallestIntegerContainer());
+        dirty.clear();
+        if (region.isEmpty())
+            return;
+        juce::Graphics g (image);
+        g.reduceClipRegion (region);
+        g.addTransform (juce::AffineTransform::scale (scale));
+        owner.paintEntireComponent (g, false);
+    }
+
+    juce::Component& owner;
+    const float scale;
+    juce::Image image;
+    juce::RectangleList<int> dirty;
+};
 } // namespace
+
+TEST_CASE ("Live displays: repainting only what changes leaves nothing stale on screen", "[ui][live][render]")
+{
+    NOVAPITCH_REQUIRE_DISPLAY();
+    // Notes that change name, octave, sign and state, then silence (everything fades).
+    std::vector<float> song;
+    for (const float midi : { 57.3f, 61.8f, 60.0f, 72.4f, 49.7f })
+    {
+        const auto note = signals::vibratoSine (dsp::midiToHz (midi, 440.0f), 5.5, 35.0, Harness::kSampleRate, 0.35);
+        song.insert (song.end(), note.begin(), note.end());
+    }
+    song.insert (song.end(), static_cast<size_t> (0.3 * Harness::kSampleRate), 0.0f);
+
+    for (const char* tab : { "tab0", "tab1", "tab3" }) // Correccion, Notas, Vibrato
+        for (const float scale : { 1.0f, 1.5f })
+        {
+            INFO (tab << " at scale " << scale);
+            Harness h;
+            Bot bot;
+            bot.click (h.get<juce::Button> (tab));
+            pump (100);
+            auto* screen = new BackBuffer (h.ed(), scale);
+            h.ed().setCachedComponentImage (screen); // owned by the editor
+
+            const size_t slice = static_cast<size_t> (Harness::kSampleRate / 20.0);
+            for (size_t p = 0; p < song.size(); p += slice)
+            {
+                h.feed ({ song.begin() + static_cast<std::ptrdiff_t> (p), song.begin() + static_cast<std::ptrdiff_t> (std::min (p + slice, song.size())) },
+                        nullptr, nullptr, true, false);
+                screen->flush();
+                if (p / slice % 7 != 6)
+                    continue;
+                // Partial repaints differ from a full one by rounding on the edges of the
+                // clip; a left-over glyph or needle differs by most of the range.
+                const auto d = compare (screen->image, render (h.ed(), scale), screen->image.getBounds());
+                INFO ("after " << p / Harness::kSampleRate << " s: " << d.pixels << " pixels differ, by up to " << d.maxChannel << " / 255");
+                CHECK (d.maxChannel <= 40);
+            }
+            h.ed().setCachedComponentImage (nullptr);
+        }
+}
 
 TEST_CASE ("Graph roll: a playhead strip repaint gives the same pixels as a full repaint", "[ui][graph][render]")
 {

@@ -685,8 +685,8 @@ void showEditor (const juce::String& path, const juce::File& shotsDir)
                 std::cout << "  (no screen capture on this platform: skipped)" << std::endl;
                 continue;
             }
-            // The plugin drew itself: dark NovaPitch background / panels and the accent colour.
-            const double dark = colourShare (image, area, juce::Colour (0xff101317), 6) + colourShare (image, area, juce::Colour (0xff181d23), 6);
+            // The plugin drew itself: its dark readouts and chassis (Palette::glass, background) and the accent colour.
+            const double dark = colourShare (image, area, juce::Colour (0xff0c0c0e), 3) + colourShare (image, area, juce::Colour (0xff141416), 3);
             const double accent = colourShare (image, area, juce::Colour (0xffff6b4a), 40);
             report ("screen shows the plugin at " + juce::String (scale) + " %", dark > 0.35 && accent > 0.0015,
                     "dark " + juce::String (dark * 100.0, 1) + " %, accent " + juce::String (accent * 100.0, 2) + " % -> "

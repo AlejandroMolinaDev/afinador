@@ -8,6 +8,7 @@
 #include <algorithm>
 #include <cmath>
 #include <iterator>
+#include <utility>
 
 namespace novapitch
 {
@@ -69,8 +70,6 @@ NoteKeyboard::NoteKeyboard (juce::AudioProcessorValueTreeState& s) : state (s)
     allActiveButton.setComponentID ("notesAllActive");
     for (auto* b : { &resetButton, &allActiveButton })
     {
-        b->setColour (juce::TextButton::buttonColourId, Palette::panelRaised);
-        b->setColour (juce::TextButton::textColourOffId, Palette::textPrimary.withAlpha (0.85f));
         addAndMakeVisible (*b);
     }
     setTooltip (u8 ("Clic: cambia el estado de la nota (Escala → Activa → Ignorar → Eliminar). Clic derecho: estado o "
@@ -85,9 +84,13 @@ void NoteKeyboard::setLiveNotes (int detectedPc, int targetPc)
 {
     if (detectedPc != detected || targetPc != target)
     {
+        for (const auto& [before, now] : { std::pair { detected, detectedPc }, std::pair { target, targetPc } })
+            if (before != now)
+                for (const int pc : { before, now })
+                    if (pc >= 0)
+                        repaint (keyBounds (pc).getSmallestIntegerContainer().expanded (2));
         detected = detectedPc;
         target = targetPc;
-        repaint (keysArea.toNearestInt().expanded (2));
     }
 }
 
@@ -256,62 +259,69 @@ void NoteKeyboard::mouseDown (const juce::MouseEvent& e)
 
 void NoteKeyboard::paint (juce::Graphics& g)
 {
+    // A lit key can be a target; keys left out of the correction are dark.
     auto drawKey = [&] (int pc) {
         const auto r = keyBounds (pc).reduced (1.5f, 0.0f);
+        if (! g.clipRegionIntersects (r.getSmallestIntegerContainer().expanded (2)))
+            return; // one key lit or cleared: the others stay as they are
         const bool black = kBlack[static_cast<size_t> (pc)];
         const int st = getState (pc);
         const int eff = getEffectiveState (pc);
+        const bool removed = eff == static_cast<int> (dsp::NoteState::Remove);
+        const bool ivory = ! black && ! removed;
 
-        g.setColour (black ? juce::Colour (0xff12161b) : juce::Colour (0xff2b333d));
-        g.fillRoundedRectangle (r, 5.0f);
+        const auto top = black ? juce::Colour (0xff303034) : (removed ? juce::Colour (0xff4b4a4a) : Palette::ivory.darker (0.12f));
+        const auto bottom = black ? juce::Colour (0xff131314) : (removed ? juce::Colour (0xff3b3a3b) : Palette::ivory);
+        if (black)
+        {
+            g.setColour (Palette::panel); // gap around the black keys
+            g.fillRoundedRectangle (r.expanded (1.5f, 0.0f).withTrimmedBottom (-1.5f), 5.0f);
+        }
+        g.setGradientFill (juce::ColourGradient::vertical (top, r.getY(), bottom, r.getBottom()));
+        g.fillRoundedRectangle (r, 4.0f);
 
         // State colour band at the bottom of the key
-        juce::Colour band = Palette::textMuted.withAlpha (0.25f);
+        juce::Colour band = removed ? juce::Colours::black.withAlpha (0.25f) : Palette::textMuted.withAlpha (0.25f);
         if (eff == static_cast<int> (dsp::NoteState::Active))
-            band = accent.withAlpha (st == static_cast<int> (dsp::NoteState::FollowScale) ? 0.55f : 0.95f);
+            band = st == static_cast<int> (dsp::NoteState::FollowScale) ? accent.withAlpha (0.65f) : accent;
         else if (eff == static_cast<int> (dsp::NoteState::Ignore))
             band = Palette::warn;
-        auto bandArea = r.withTrimmedTop (r.getHeight() - (black ? 10.0f : 14.0f)).reduced (4.0f, 3.0f);
         g.setColour (band);
-        g.fillRoundedRectangle (bandArea, 3.0f);
+        g.fillRoundedRectangle (r.withTrimmedTop (r.getHeight() - (black ? 9.0f : 11.0f)).reduced (4.0f, 3.0f), 2.0f);
 
         // Live notes: target = accent outline, detected = dot
         if (pc == target)
         {
             g.setColour (accent);
-            g.drawRoundedRectangle (r.reduced (1.0f), 5.0f, 2.5f);
+            g.drawRoundedRectangle (r.reduced (1.25f), 4.0f, 2.5f);
         }
-        else
+        else if (black)
         {
-            g.setColour (Palette::panelOutline);
-            g.drawRoundedRectangle (r, 5.0f, 1.0f);
+            g.setColour (juce::Colours::white.withAlpha (0.10f));
+            g.drawRoundedRectangle (r.reduced (0.5f), 4.0f, 1.0f);
         }
         if (pc == detected)
         {
-            g.setColour (Palette::textPrimary);
-            g.fillEllipse (juce::Rectangle<float> (8.0f, 8.0f).withCentre ({ r.getCentreX(), r.getY() + 12.0f }));
+            const auto dot = juce::Rectangle<float> (8.0f, 8.0f).withCentre ({ r.getCentreX(), r.getY() + 12.0f });
+            g.setColour (ivory ? Palette::background : Palette::textPrimary);
+            g.fillEllipse (dot);
         }
 
         // Labels
-        const bool removed = eff == static_cast<int> (dsp::NoteState::Remove);
-        g.setColour (removed ? Palette::textMuted.withAlpha (0.6f) : Palette::textPrimary);
-        g.setFont (juce::FontOptions (black ? 11.0f : 14.0f, juce::Font::bold));
-        auto text = r.withTrimmedBottom (black ? 12.0f : 18.0f);
-        g.drawText (u8 (kNames[static_cast<size_t> (pc)]), text.removeFromBottom (black ? 14.0f : 18.0f), juce::Justification::centred);
-        g.setFont (juce::FontOptions (black ? 8.5f : 10.0f));
-        g.setColour (st == static_cast<int> (dsp::NoteState::FollowScale) ? Palette::textMuted : Palette::textPrimary.withAlpha (0.9f));
+        const auto ink = ivory ? Palette::background : Palette::textPrimary;
+        g.setColour (removed ? Palette::textMuted : ink);
+        g.setFont (uiFont (black ? 13.0f : 18.0f, true));
+        auto text = r.withTrimmedBottom (black ? 10.0f : 14.0f);
+        g.drawText (u8 (kNames[static_cast<size_t> (pc)]), text.removeFromBottom (black ? 14.0f : 19.0f), juce::Justification::centred);
+        g.setFont (uiFont (black ? 10.0f : 12.0f));
+        g.setColour (removed ? Palette::textMuted : ink.withAlpha (st == static_cast<int> (dsp::NoteState::FollowScale) ? 0.7f : 0.95f));
         g.drawFittedText (u8 (kStateNames[static_cast<size_t> (st)]), text.removeFromBottom (13.0f).toNearestInt(), juce::Justification::centred, 1, 0.7f);
         if (const float d = getDetune (pc); std::abs (d) >= 0.05f)
         {
-            g.setColour (Palette::warn);
-            g.setFont (juce::FontOptions (black ? 8.5f : 10.0f, juce::Font::bold));
+            g.setColour (ivory ? juce::Colour (0xff8a4b00) : Palette::warn);
+            g.setFont (uiFont (black ? 10.5f : 12.5f, true));
             g.drawFittedText ((d > 0.0f ? "+" : "") + juce::String (d, std::abs (d - std::round (d)) < 0.05f ? 0 : 1) + u8 (" ¢"),
                               text.removeFromBottom (13.0f).toNearestInt(), juce::Justification::centred, 1, 0.7f);
-        }
-        if (removed)
-        {
-            g.setColour (Palette::textMuted.withAlpha (0.35f));
-            g.drawLine (r.getX() + 6.0f, r.getBottom() - 22.0f, r.getRight() - 6.0f, r.getY() + 22.0f, 1.0f);
         }
     };
 
@@ -323,10 +333,12 @@ void NoteKeyboard::paint (juce::Graphics& g)
 
     // Legend
     auto legend = getLocalBounds().removeFromRight (190).reduced (12, 8).toFloat();
-    g.setFont (juce::FontOptions (11.0f));
+    if (! g.clipRegionIntersects (legend.toNearestInt()))
+        return;
+    g.setFont (uiFont (13.0f));
     const std::pair<juce::Colour, const char*> items[] = { { accent, "Activa (destino)" },
                                                            { Palette::warn, "Ignorar (sin corregir)" },
-                                                           { Palette::textMuted.withAlpha (0.4f), "Eliminar / fuera de escala" },
+                                                           { juce::Colour (0xff4b4a4a), "Eliminar / fuera de escala" },
                                                            { juce::Colours::transparentBlack, "Rueda: desafinar (±1 ¢)" } };
     for (const auto& [colour, label] : items)
     {

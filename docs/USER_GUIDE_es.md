@@ -123,7 +123,7 @@ Un teclado de una octava con las 12 notas. Cada nota tiene un estado:
 - **Ignorar**: no se corrige; pasa la voz original (útil para una nota de paso o un adorno).
 - **Eliminar**: no es destino; se corrige a la nota válida más cercana.
 
-**Clic** en una tecla pasa al siguiente estado; **clic derecho** permite elegirlo o desafinar la nota. El color muestra el resultado real (acento = destino, amarillo = ignorar, gris = eliminada o fuera de escala). El **punto blanco** marca la nota que estás cantando y el **contorno** la nota a la que se corrige. **Restablecer** vuelve todas a «Escala»; **Todas activas** equivale a la escala cromática. Los estados también son parámetros automatizables (`Nota C`, `Nota C#`…) y **Aprender escala por MIDI** (§10) los rellena por ti.
+**Clic** en una tecla pasa al siguiente estado; **clic derecho** permite elegirlo o desafinar la nota. El color muestra el resultado real (acento = destino, amarillo = ignorar, gris = eliminada o fuera de escala). El **punto** marca la nota que estás cantando y el **contorno** la nota a la que se corrige. **Restablecer** vuelve todas a «Escala»; **Todas activas** equivale a la escala cromática. Los estados también son parámetros automatizables (`Nota C`, `Nota C#`…) y **Aprender escala por MIDI** (§10) los rellena por ti.
 
 **Desafinación por nota** (escalas microtonales, entonación justa, cuartos de tono): cada nota puede corregirse hasta ±50 ¢ por encima o por debajo del temperamento igual. Gira la **rueda del ratón** sobre la tecla (±1 ¢; con Mayús ±10 ¢) o usa **clic derecho → Desafinación** (valores rápidos como −14 ¢ para una tercera mayor justa, −31 ¢ para una séptima armónica, ±50 ¢ para cuartos de tono, u *Otro valor…*). La tecla muestra el valor en amarillo. La desafinación también decide a qué nota se corrige, y la respetan las armonías, la nota objetivo MIDI, la importación del modo gráfico y **Sincronizar**. Como la tonalidad, pertenece a la canción: los presets y el A/B no la cambian.
 
@@ -279,4 +279,4 @@ El proyecto guarda la curva de afinación, los objetos y la referencia a esas ca
 
 ## 15. Licencias de terceros
 
-NovaPitch usa JUCE, el SDK de VST3, CLAP / clap-juce-extensions y signalsmith-stretch / signalsmith-linear. Las licencias están en `THIRD_PARTY_LICENSES.md` (instalado junto a la aplicación).
+NovaPitch usa JUCE, el SDK de VST3, CLAP / clap-juce-extensions y signalsmith-stretch / signalsmith-linear, y la tipografía Barlow. Las licencias están en `THIRD_PARTY_LICENSES.md` (instalado junto a la aplicación).

@@ -36,17 +36,16 @@ void VibratoDisplay::paint (juce::Graphics& g)
 {
     ++paints;
     auto area = getLocalBounds().toFloat();
-    g.setColour (Palette::panelRaised);
-    g.fillRoundedRectangle (area, 8.0f);
+    drawGlass (g, area, 6.0f);
 
     area = area.reduced (10.0f, 8.0f);
     g.setColour (Palette::textMuted);
-    g.setFont (juce::FontOptions (11.0f, juce::Font::bold));
-    g.drawText (u8 ("VIBRATO DETECTADO"), area.removeFromTop (14.0f), juce::Justification::centredLeft);
+    g.setFont (uiFont (13.0f));
+    g.drawText (u8 ("Vibrato detectado"), area.removeFromTop (14.0f), juce::Justification::centredLeft);
 
     const bool showing = framesSinceDetected < kHoldFrames;
     g.setColour (showing ? Palette::textPrimary : Palette::textMuted);
-    g.setFont (juce::FontOptions (17.0f, juce::Font::bold));
+    g.setFont (uiFigures (19.0f));
     const auto readout = showing ? juce::String (rate, 1) + u8 (" Hz  ·  ±") + juce::String (juce::roundToInt (depth)) + u8 (" ¢")
                                  : u8 ("—");
     g.drawText (readout, area.removeFromTop (24.0f), juce::Justification::centredLeft);

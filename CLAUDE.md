@@ -11,7 +11,7 @@ Manufacturer `Nvpt` · plugin `Npc1` · bundle / CLAP id `com.novapitch.novapitc
 - **Real time:** `processBlock` never allocates, locks, does I/O or logs; buffers in `prepareToPlay`; UI↔audio via atomics / lock-free FIFOs. Handle `numSamples == 0` and irregular blocks. Latency reported only from `prepareToPlay` / message thread.
 - **FL:** no VST3 MIDI-CC emulation (`JUCE_VST3_EMULATE_MIDI_CC_WITH_PARAMETERS=0`); no ARA assumed (graph mode works by capture-on-playback); the editor never grabs keyboard focus by itself; static MSVC runtime; macOS Universal, 10.13+.
 - **Presets / A/B change the sound only:** key, scale, note states/detunes, A4, `graphMode`, `midiOut` are song settings.
-- **UI:** Spanish strings via `juce::String::fromUTF8` (`u8()`); no squashed text (`widthToFitText` for dense toolbars); every pop-up menu = `create*Menu()` + `*MenuItemChosen()`, calls `setLookAndFeel`, async callbacks hold a `SafePointer`.
+- **UI:** Spanish strings via `juce::String::fromUTF8` (`u8()`); no squashed text (`widthToFitText` for dense toolbars); every pop-up menu = `create*Menu()` + `*MenuItemChosen()`, calls `setLookAndFeel`, async callbacks hold a `SafePointer`. Fonts only from `uiFont()` / `uiFigures()` (embedded Barlow), surfaces from `drawPanel()` / `drawGlass()`; no blurs. Compare "paint per frame" (`NovaPitchSnapshot`) before and after visual changes.
 - Code and comments in English, JUCE style (space before call parentheses, Allman braces). User docs in Spanish. No third-party trademarks. Dependencies in `THIRD_PARTY_LICENSES.md`. No silent TODOs (→ ROADMAP).
 - Tests and tools write presets / captures to temp folders (`setUserFolder`, `setCaptureRoot`). Test names ASCII.
 
